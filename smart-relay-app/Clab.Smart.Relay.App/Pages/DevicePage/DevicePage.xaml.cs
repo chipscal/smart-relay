@@ -261,34 +261,52 @@ public partial class DevicePage : ContentPage
     /// <remarks>For localization AppState can be accessed here!</remarks>
     private string ConvertPropertyToHuman(DeviceTags tag, string value)
     {
-        var decodedBuffer = Convert.FromBase64String(value);
-
-        if (tag >= DeviceTags.PULSE_FILTER1 && tag <= DeviceTags.PULSE_FILTER32)
+        if (!string.IsNullOrWhiteSpace(value))
         {
-            if (decodedBuffer.Length == sizeof(UInt16))
+            var decodedBuffer = Convert.FromBase64String(value);
+
+            if (tag >= DeviceTags.PULSE_FILTER1 && tag <= DeviceTags.PULSE_FILTER32)
             {
+                if (decodedBuffer.Length == sizeof(UInt16))
+                {
 
-                if (!BitConverter.IsLittleEndian)
-                    Array.Reverse(decodedBuffer, 0, sizeof(UInt16));
+                    if (!BitConverter.IsLittleEndian)
+                        Array.Reverse(decodedBuffer, 0, sizeof(UInt16));
 
-                var millis = BitConverter.ToUInt16(decodedBuffer, 0);
+                    var millis = BitConverter.ToUInt16(decodedBuffer, 0);
 
-                return $"{millis} ms";
+                    return $"{millis} ms";
+                }
             }
+
+            if (tag >= DeviceTags.RELAY_DELAYS1 && tag <= DeviceTags.RELAY_DELAYS32)
+            {
+                if (decodedBuffer.Length == sizeof(UInt16))
+                {
+                    int start = decodedBuffer[0];
+                    int stop = decodedBuffer[1];
+
+                    return $"<start: {start} s, stop: {stop} s>";
+                }
+            }
+
+            if (tag == DeviceTags.OVERRIDE)
+            {
+                var status = new DevicePortStatus();
+                status.ParseFrom(decodedBuffer);
+
+                var allActives = status.ActiveLatch.Concat(status.ActiveRelay);
+                
+                if (allActives.Any())
+                    return allActives.Select(t => t.ToAlias()).Aggregate((s1, s2) => s1 + ", " + s2);
+                else
+                    return "";
+            }
+
+            return Encoding.UTF8.GetString(decodedBuffer);
         }
 
-        if (tag >= DeviceTags.RELAY_DELAYS1 && tag <= DeviceTags.RELAY_DELAYS32)
-        {
-            if (decodedBuffer.Length == sizeof(UInt16))
-            {
-                int start = decodedBuffer[0];
-                int stop = decodedBuffer[1];
-
-                return $"<start: {start} s, stop: {stop} s>";
-            }
-        }
-
-        return Encoding.UTF8.GetString(decodedBuffer);
+        return null;
     }
 
     private void OnPageSizeChanged(object sender, EventArgs e)

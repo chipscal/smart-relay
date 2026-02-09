@@ -6,20 +6,6 @@ using System.Text.RegularExpressions;
 
 namespace Clab.Smart.Relay.App;
 
-/// @brief I/O port types.
-public enum DevicePortType 
-{
-    EMPTY       = 0x0,
-    RELAY       = 'r',
-    LATCH       = 'l',
-    // LED         = 'e',
-    CURRENT     = 'c',
-    VOLTAGE     = 'v',
-    PULSE       = 'p',
-    DIGITAL     = 'd',
-    TEMPERATURE = 't'
-};
-
 public enum DeviceUnaryOperator
 {
     NOPE        = 0x0,
