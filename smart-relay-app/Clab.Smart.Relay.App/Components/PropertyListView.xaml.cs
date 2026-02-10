@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Reflection;
 using System.Threading.Tasks;
+using System.Windows.Input;
 using Clab.Smart.Relay.App.Common;
 
 namespace Clab.Smart.Relay.App;
@@ -8,11 +10,13 @@ namespace Clab.Smart.Relay.App;
 public partial class PropertyListView : ContentView
 {
 
+    public ICommand EditPropertyCommand { get; }
     
     public PropertyListView()
     {
         InitializeComponent();
 
+        EditPropertyCommand = new Command<DevicePropertyInfo>(EditProperty);
         BindingContext = this;
 
         DeviceProperties = new ObservableCollection<DevicePropertyInfo>();
@@ -24,7 +28,7 @@ public partial class PropertyListView : ContentView
             typeof(ObservableCollection<DevicePropertyInfo>),
             typeof(PropertyListView),
             default(ObservableCollection<DevicePropertyInfo>),
-            propertyChanged: OnDeviceStatusChanged);
+            propertyChanged: OnDevicePropertyChanged);
 
     public ObservableCollection<DevicePropertyInfo> DeviceProperties
     {
@@ -32,7 +36,7 @@ public partial class PropertyListView : ContentView
         set => SetValue(DevicePropertiesProperty, value);
     }
 
-    private static void OnDeviceStatusChanged(BindableObject bindable, object oldValue, object newValue)
+    private static void OnDevicePropertyChanged(BindableObject bindable, object oldValue, object newValue)
     {
         if (bindable is PropertyListView control && newValue is ObservableCollection<DevicePropertyInfo> newCollection)
         {
@@ -58,5 +62,33 @@ public partial class PropertyListView : ContentView
         if (OnAddPropertyClicked != null)
             await OnAddPropertyClicked.Invoke();
     }
+
+    private async void EditProperty(DevicePropertyInfo info)
+    {
+        Debug.WriteLine($"I'm here: {info.Name}");
+
+        var taskCompletionSource = new TaskCompletionSource<string>();
+
+        await Navigation.PushModalAsync(new SetPropertyModal(taskCompletionSource)
+        {
+            DeviceUID = info.DeviceUID,
+            Name = info.Name,
+            PlaceHolder = info.PlaceHolder,
+            Value = info.Value
+        });
+
+        try
+        {
+            var result = await taskCompletionSource.Task;
+            if (result != null) //always good
+            {
+                // do something
+            }
+        }
+        catch
+        {
+            //operation cancelled!
+        }
+    } 
 
 }

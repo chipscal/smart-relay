@@ -14,14 +14,14 @@
                     VerticalOptions="Center"
                     Margin="15,0"/>
 
-            <ImageButton Grid.Column="1"
+            <!-- <ImageButton Grid.Column="1"
                         HorizontalOptions="End"
                         Source="plus_button_primary.png"
                         Margin="0"
                         HeightRequest="10"
                         CornerRadius="20"
                         Clicked="AddPropClicked">
-            </ImageButton>
+            </ImageButton> -->
         </Grid>
         <CollectionView 
                 x:Name ="DevicePropertiesListInstance"
@@ -36,7 +36,7 @@
                 <DataTemplate>
                     <Border Padding="10"
                             Margin="5">
-                        <Grid ColumnDefinitions="0.25*,0.5*, 0.25*">
+                        <Grid ColumnDefinitions="0.25*,0.6*, 0.15*">
                             <Label Grid.Column="0"
                                     Text="{Binding Name}"
                                     FontSize="{OnIdiom Phone=17, Tablet=20, Desktop=20}"
@@ -53,7 +53,9 @@
                             <ImageButton Grid.Column="2"
                                     Source="{mi:Material Icon=Edit}"   
                                     HorizontalOptions="End"
-                                    HeightRequest="40" WidthRequest="40" CornerRadius="20"/>
+                                    HeightRequest="40" WidthRequest="40" CornerRadius="20"
+                                    Command="{Binding Path=BindingContext.EditPropertyCommand, Source={Reference DevicePropertiesListInstance}}"
+                                    CommandParameter="{Binding .}"/>
                         </Grid>
                     </Border>
                 </DataTemplate>

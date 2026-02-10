@@ -18,6 +18,9 @@ public partial class DevicePage : ContentPage
         get => _deviceUID; 
         set
         {
+            if (value == _deviceUID)
+                return;
+
             if (_deviceUID != null && AppState.KnownDevices.TryGetValue(_deviceUID, out Device oldDevice))
             {
                 oldDevice.OnTelemetryUpdate -= BeginRefreshDeviceStatusAndProperties;
@@ -58,114 +61,7 @@ public partial class DevicePage : ContentPage
 
         AppState = appState;
 
-        DeviceHeader = new DeviceHeaderView();
-        DeviceStatus = new DeviceStatusView();
-        PropertyList = new PropertyListView();
-        RuleList = new RuleListView();
-        ProgramList = new ProgramListView();
-
-        ProgramList = new ProgramListView();
-        ProgramList.DevicePrograms = new ObservableCollection<DeviceProgramInfo>
-        {
-            new DeviceProgramInfo
-            {
-                Index = 1,
-                Start = DateTime.UtcNow.AddDays(-20),
-                End = DateTime.UtcNow.AddDays(60),
-                Duration = TimeSpan.FromHours(2),
-                Idle = TimeSpan.FromHours(5)
-            }
-        };
-        ProgramList.OnAddProgramClicked = async () =>
-        {
-            await Navigation.PushModalAsync(new SetProgramModal
-            {
-                ActiveOutputs = new ObservableCollection<DeviceTags>
-                {
-                    DeviceTags.RELAY1,
-                    DeviceTags.LATCH1
-                }
-            });
-        };
-
-        PropertyList = new PropertyListView();
-        PropertyList.DeviceProperties = new ObservableCollection<DevicePropertyInfo>
-        {
-            new DevicePropertyInfo
-            {
-                Name = "R[1]",
-                Value = "<2000, 3000> ms"
-            },
-            new DevicePropertyInfo
-            {
-                Name = "P[1]",
-                Value = "3000 ms"
-            }
-        };
-        PropertyList.OnAddPropertyClicked = async () =>
-        {
-            await Navigation.PushModalAsync(new SetPropertyModal
-            {
-                DeviceUID = "RA1237917341",
-            });
-        };
-
-        RuleList = new RuleListView();
-        RuleList.DeviceRules = new ObservableCollection<DeviceRuleInfo>
-        {
-            new DeviceRuleInfo
-            {
-                Index = 1,
-                UnaryRules = new string[]
-                {
-                    "d[0]=1,RA1237917341",
-                    "v[0]=1.22,RA1237917341"
-                },
-                Action = "r0"
-            },
-            new DeviceRuleInfo
-            {
-                Index = 2,
-                UnaryRules = new string[]
-                {
-                    "d[0]=1,RA1237917343",
-                    "v[0]>1.5,RA1237917343"
-                },
-                Action = "r0"
-            }
-        };
-
-        RuleList.OnAddRuleClicked = async () =>
-        {
-            await Navigation.PushModalAsync(new SetRuleModal
-            {
-                DeviceUID = "RA1237917341",
-                Conditions = new ObservableCollection<DeviceUnaryConditionInfo>
-                {
-                    new DeviceUnaryConditionInfo
-                    {
-                        Index = 1,
-                        Port = DeviceTags.DIGITAL_INPUT1,
-                        Operator = DeviceUnaryOperator.EQ,
-                        Target = "RA1237917342",
-                        Value = 1
-                    },
-                    new DeviceUnaryConditionInfo
-                    {
-                        Index = 2,
-                        Port = DeviceTags.DIGITAL_INPUT2,
-                        Operator = DeviceUnaryOperator.EQ,
-                        Target = "RA1237917342",
-                        Value = 1
-                    }
-                }
-            });
-        };
-
-        if (DeviceInfo.Current.Idiom == DeviceIdiom.Phone)
-            BuildMobile();
-        else
-            BuildDesktop();
+        PrepareAndBuild();
 
         BindingContext = this;
     }
@@ -188,7 +84,7 @@ public partial class DevicePage : ContentPage
             DeviceStatus.DeviceStatus.Clear();
             foreach (var info in device.Telemetry.Values
                     .OrderBy(t => t.Tag)
-                    .Select(t => new DevicePropertyInfo { Name = t.Tag.ToString(), Value = t.Value }))
+                    .Select(t => new DevicePropertyInfo { DeviceUID = DeviceUID, Tag = t.Tag, Name = ConvertTagToHuman(t.Tag), Value = ConvertPropertyToHuman(t.Tag, t.Value) }))
             {
                 DeviceStatus.DeviceStatus.Add(info);
             }
@@ -197,7 +93,7 @@ public partial class DevicePage : ContentPage
             foreach (var prop in device.Properties.Values
                     .Where(p => !p.Tag.IsControlProperty())
                     .OrderBy(p => p.Tag)
-                    .Select(p => new DevicePropertyInfo { Name = p.Tag.ToString(), Value = ConvertPropertyToHuman(p.Tag, p.Value)}))
+                    .Select(p => new DevicePropertyInfo { DeviceUID = DeviceUID, PlaceHolder = "Enter value...", Tag = p.Tag, Name = ConvertTagToHuman(p.Tag), Value = ConvertPropertyToHuman(p.Tag, p.Value)}))
             {
                 PropertyList.DeviceProperties.Add(prop);
             }
@@ -252,6 +148,56 @@ public partial class DevicePage : ContentPage
         }
     }
 
+    private string ConvertTagToHuman(DeviceTags tag)
+    {
+        if (tag >= DeviceTags.A_VOLTAGE_INPUT1 && tag <= DeviceTags.A_VOLTAGE_INPUT32)
+        {
+            return $"AIN{tag - DeviceTags.A_VOLTAGE_INPUT1 + 1}";
+        }
+        else if (tag >= DeviceTags.A_CURRENT_INPUT1 && tag <= DeviceTags.A_CURRENT_INPUT32)
+        {
+            return $"CIN{tag - DeviceTags.A_CURRENT_INPUT1 + 1}";
+        }
+        else if (tag >= DeviceTags.TEMPERATURE_INPUT1 && tag <= DeviceTags.TEMPERATURE_INPUT32)
+        {
+            return $"TIN{tag - DeviceTags.TEMPERATURE_INPUT1 + 1}";
+        }
+        else if (tag >= DeviceTags.DIGITAL_INPUT1 && tag <= DeviceTags.DIGITAL_INPUT32)
+        {
+            return $"DIN{tag - DeviceTags.DIGITAL_INPUT1 + 1}";
+        }
+        else if (tag >= DeviceTags.PULSE_INPUT1 && tag <= DeviceTags.PULSE_INPUT32)
+        {
+            return $"PIN{tag - DeviceTags.PULSE_INPUT1 + 1}";
+        }
+        else if (tag >= DeviceTags.LATCH1 && tag <= DeviceTags.LATCH32)
+        {
+            return $"L{tag - DeviceTags.LATCH1 + 1}";
+        }
+        else if (tag >= DeviceTags.RELAY1 && tag <= DeviceTags.RELAY32)
+        {
+            return $"R{tag - DeviceTags.RELAY1 + 1}";
+        }
+        else if (tag >= DeviceTags.PULSE_FILTER1 && tag <= DeviceTags.PULSE_FILTER32)
+        {
+            return $"PIN{tag - DeviceTags.PULSE_FILTER1 + 1}[filter]";
+        }
+        else if (tag >= DeviceTags.LATCH_DELAYS1 && tag <= DeviceTags.LATCH_DELAYS32)
+        {
+            return $"L{tag - DeviceTags.LATCH_DELAYS1 + 1}[delay]";
+        }
+        else if (tag >= DeviceTags.RELAY_DELAYS1 && tag <= DeviceTags.RELAY_DELAYS32)
+        {
+            return $"R{tag - DeviceTags.RELAY_DELAYS1 + 1}[delay]";
+        }
+        else if (tag == DeviceTags.OVERRIDE)
+        {
+            return "Override";
+        }
+
+        return "N/A";
+    }
+
     /// <summary>
     /// Converts base64 property to human readable string
     /// </summary>
@@ -263,47 +209,98 @@ public partial class DevicePage : ContentPage
     {
         if (!string.IsNullOrWhiteSpace(value))
         {
-            var decodedBuffer = Convert.FromBase64String(value);
 
-            if (tag >= DeviceTags.PULSE_FILTER1 && tag <= DeviceTags.PULSE_FILTER32)
+            if (tag >= DeviceTags.A_VOLTAGE_INPUT1 && tag <= DeviceTags.A_VOLTAGE_INPUT32)
             {
-                if (decodedBuffer.Length == sizeof(UInt16))
-                {
-
-                    if (!BitConverter.IsLittleEndian)
-                        Array.Reverse(decodedBuffer, 0, sizeof(UInt16));
-
-                    var millis = BitConverter.ToUInt16(decodedBuffer, 0);
-
-                    return $"{millis} ms";
-                }
+                return $"{value} V";
             }
-
-            if (tag >= DeviceTags.RELAY_DELAYS1 && tag <= DeviceTags.RELAY_DELAYS32)
+            else if (tag >= DeviceTags.A_CURRENT_INPUT1 && tag <= DeviceTags.A_CURRENT_INPUT32)
             {
-                if (decodedBuffer.Length == sizeof(UInt16))
-                {
-                    int start = decodedBuffer[0];
-                    int stop = decodedBuffer[1];
-
-                    return $"<start: {start} s, stop: {stop} s>";
-                }
+                return $"{value} mA";
             }
-
-            if (tag == DeviceTags.OVERRIDE)
+            else if (tag >= DeviceTags.TEMPERATURE_INPUT1 && tag <= DeviceTags.TEMPERATURE_INPUT32)
             {
-                var status = new DevicePortStatus();
-                status.ParseFrom(decodedBuffer);
-
-                var allActives = status.ActiveLatch.Concat(status.ActiveRelay);
-                
-                if (allActives.Any())
-                    return allActives.Select(t => t.ToAlias()).Aggregate((s1, s2) => s1 + ", " + s2);
+                if (double.TryParse(value, out double dValue))
+                {
+                    return $"{(dValue - 273.15).ToString("0.00")} °C";
+                }
                 else
-                    return "";
+                {
+                    return "N/A";
+                }
+            }
+            else if (tag >= DeviceTags.DIGITAL_INPUT1 && tag <= DeviceTags.DIGITAL_INPUT32)
+            {
+                return value;
+            }
+            else if (tag >= DeviceTags.PULSE_INPUT1 && tag <= DeviceTags.PULSE_INPUT32)
+            {
+                return value;
+            }
+            else if (tag >= DeviceTags.LATCH1 && tag <= DeviceTags.LATCH32)
+            {
+                return value;
+            }
+            else if (tag >= DeviceTags.RELAY1 && tag <= DeviceTags.RELAY32)
+            {
+                return value;
+            }
+            else
+            {
+                var decodedBuffer = Convert.FromBase64String(value);
+
+                if (tag >= DeviceTags.PULSE_FILTER1 && tag <= DeviceTags.PULSE_FILTER32)
+                {
+                    if (decodedBuffer.Length == sizeof(UInt16))
+                    {
+
+                        if (!BitConverter.IsLittleEndian)
+                            Array.Reverse(decodedBuffer, 0, sizeof(UInt16));
+
+                        var millis = BitConverter.ToUInt16(decodedBuffer, 0);
+
+                        return $"{millis} ms";
+                    }
+                }
+
+                if (tag >= DeviceTags.RELAY_DELAYS1 && tag <= DeviceTags.RELAY_DELAYS32)
+                {
+                    if (decodedBuffer.Length == sizeof(UInt16))
+                    {
+                        int start = decodedBuffer[0];
+                        int stop = decodedBuffer[1];
+
+                        return $"<start: {start} s, stop: {stop} s>";
+                    }
+                }
+
+                if (tag >= DeviceTags.LATCH_DELAYS1 && tag <= DeviceTags.LATCH_DELAYS32)
+                {
+                    if (decodedBuffer.Length == sizeof(UInt16))
+                    {
+                        int start = decodedBuffer[0];
+                        int stop = decodedBuffer[1];
+
+                        return $"<start: {start} s, stop: {stop} s>";
+                    }
+                }
+
+                if (tag == DeviceTags.OVERRIDE)
+                {
+                    var status = new DevicePortStatus();
+                    status.ParseFrom(decodedBuffer);
+
+                    var allActives = status.ActiveLatch.Concat(status.ActiveRelay);
+                    
+                    if (allActives.Any())
+                        return allActives.Select(t => t.ToAlias()).Aggregate((s1, s2) => s1 + ", " + s2);
+                    else
+                        return "";
+                }
+
+                return Encoding.UTF8.GetString(decodedBuffer);
             }
 
-            return Encoding.UTF8.GetString(decodedBuffer);
         }
 
         return null;
@@ -320,23 +317,46 @@ public partial class DevicePage : ContentPage
             {
                 _lastWidth = Width;
 
-                DeviceHeader = new DeviceHeaderView();
-                DeviceStatus = new DeviceStatusView();
-                PropertyList = new PropertyListView();
-                RuleList = new RuleListView();
-                ProgramList = new ProgramListView();
+                PrepareAndBuild();
 
-                if (DeviceInfo.Current.Idiom == DeviceIdiom.Phone)
-                    BuildMobile();
-                else if (Width < 600)
-                    BuildMobile();
-                else
-                    BuildDesktop();
+                UpdateDeviceStatusAndProperties(); 
 
-                UpdateDeviceStatusAndProperties();
             }
 
         });
+    }
+
+    private void PrepareAndBuild()
+    {
+        DeviceHeader = new DeviceHeaderView();
+        DeviceStatus = new DeviceStatusView();
+        PropertyList = new PropertyListView();
+        
+        RuleList = new RuleListView();
+        RuleList.OnAddRuleClicked = async () =>
+        {
+            await Navigation.PushModalAsync(new SetRuleModal
+            {
+                DeviceUID = DeviceUID,
+                Conditions = new ObservableCollection<DeviceUnaryConditionInfo>()
+            });
+        };
+        
+        ProgramList = new ProgramListView();
+        ProgramList.OnAddProgramClicked = async () =>
+        {
+            await Navigation.PushModalAsync(new SetProgramModal
+            {
+                ActiveOutputs = new ObservableCollection<DeviceTags>()
+            });
+        };
+
+        if (DeviceInfo.Current.Idiom == DeviceIdiom.Phone)
+            BuildMobile();
+        else if (Width < 600)
+            BuildMobile();
+        else
+            BuildDesktop();
     }
 
     private void BuildMobile()
@@ -371,6 +391,8 @@ public partial class DevicePage : ContentPage
             ColumnSpacing = 10
         };
 
+
+        PropertyList.Margin = 5;
 
         var left = new ScrollView
         {

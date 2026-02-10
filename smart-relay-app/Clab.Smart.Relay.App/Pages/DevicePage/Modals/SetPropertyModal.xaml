@@ -24,17 +24,19 @@
                     HorizontalOptions="Start" 
                     VerticalOptions="Center" />
                 
-                <Picker 
-                    ItemsSource="{Binding AllTags}" 
-                    SelectedItem="{Binding Tag}"
+                <Label 
+                    Text="{Binding Name}"
                     Margin="10"
-                    ItemDisplayBinding="{Binding ., Converter={StaticResource EnumToStringConverter}}">
-                </Picker>
+                    HorizontalOptions="Center" 
+                    VerticalOptions="Center"
+                    FontAttributes="Bold"
+                    Style="{StaticResource Headline}"
+                    SemanticProperties.HeadingLevel="Level2" />
 
                 <Entry 
                     Text="{Binding Value}"
-                    Placeholder="Enter value"
-                    Keyboard="Default"
+                    Placeholder="{Binding PlaceHolder}"
+                    Keyboard="Numeric"
                     FontSize="18" 
                     Margin="10,20,10,10"/>
 

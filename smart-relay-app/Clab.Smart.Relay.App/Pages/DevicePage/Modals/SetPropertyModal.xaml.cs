@@ -22,13 +22,13 @@ public partial class SetPropertyModal : ContentPage, INotifyPropertyChanged
         }
     }
 
-    private DeviceTags _tag;
-    public DeviceTags Tag
+    private string _name;
+    public string Name
     {
-        get => _tag;
+        get => _name;
         set
         {
-            _tag = value;
+            _name = value;
             OnPropertyChanged();
         }
     }
@@ -45,24 +45,41 @@ public partial class SetPropertyModal : ContentPage, INotifyPropertyChanged
         }
     }
 
+    private string _placeHolder;
+    public string PlaceHolder
+    {
+        get => _placeHolder;
+        set
+        {
+            _placeHolder = value;
+            OnPropertyChanged();
+        }
+    }
+
     public ObservableCollection<DeviceTags> AllTags { get; } = new ObservableCollection<DeviceTags>(
             Enum.GetValues<DeviceTags>().Where(t => t.IsSettableProperty()));
 
-    public SetPropertyModal()
+    private readonly TaskCompletionSource<string> _taskCompletionSource;
+    
+
+    public SetPropertyModal(TaskCompletionSource<string> taskCompletionSource)
     {
         InitializeComponent();
 
+        _taskCompletionSource = taskCompletionSource;
         BindingContext = this;
     }
 
     private async void OnCancelClicked(object? sender, EventArgs e)
     {
+        _taskCompletionSource.TrySetCanceled();
         await Navigation.PopModalAsync();
     }
     
     private async void OnSaveClicked(object? sender, EventArgs e)
 	{
-		
+        _taskCompletionSource.TrySetResult(Value);
+		await Navigation.PopModalAsync();
 	}
 
 }
