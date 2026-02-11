@@ -16,11 +16,8 @@ public class DeviceProgramInfo
 
 public class DevicePropertyInfo
 {
-    public string       DeviceUID    { get; set; }
-    public DeviceTags   Tag     { get; set; }
-    public string       Name    { get; set; }
-    public string       PlaceHolder    { get; set; }
-    public string       Value   { get; set; }
+    public string           DeviceUID           { get; set; }
+    public DeviceProperty   DeviceProperty      { get; set; }
 }
 
 public class DeviceRuleInfo

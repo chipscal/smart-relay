@@ -2,7 +2,15 @@
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="Clab.Smart.Relay.App.PropertyListView"
+             xmlns:common="clr-namespace:Clab.Smart.Relay.App.Common"
              xmlns:mi="http://www.aathifmahir.com/dotnet/2022/maui/icons">
+
+    <ContentView.Resources>
+        <ResourceDictionary>
+            <common:DeviceTagToHumanStringConverter x:Key="DeviceTagToHumanStringConverter" />
+            <common:DevicePropertyToHumanConverter x:Key="DevicePropertyToHumanConverter" />
+        </ResourceDictionary>
+    </ContentView.Resources>
 
 
     <VerticalStackLayout >
@@ -38,17 +46,63 @@
                             Margin="5">
                         <Grid ColumnDefinitions="0.25*,0.6*, 0.15*">
                             <Label Grid.Column="0"
-                                    Text="{Binding Name}"
+                                    Text="{Binding DeviceProperty.Tag, Converter={StaticResource DeviceTagToHumanStringConverter}}"
                                     FontSize="{OnIdiom Phone=17, Tablet=20, Desktop=20}"
                                     HorizontalOptions="Start"
                                     VerticalOptions="Center"/>
 
-                            <Label Grid.Column="1"
-                                    Text="{Binding Value}"
+                            <!-- <Label Grid.Column="1"
                                     FontSize="{OnIdiom Phone=16, Tablet=18, Desktop=18}"
                                     HorizontalOptions="End"
                                     VerticalOptions="Center"
-                                    FontAutoScalingEnabled="True"/>
+                                    FontAutoScalingEnabled="True">
+                                <Label.Text>
+                                    <MultiBinding Converter="{StaticResource DevicePropertyToHumanConverter}">
+                                        <Binding Source="{RelativeSource AncestorType={x:Type CollectionView}}" Path="SelectedItem.Target" />
+                                        <Binding Path="Target" />
+                                    </MultiBinding> 
+                                </Label.Text>
+                            </Label> -->
+
+                            <ScrollView  Grid.Column="1"
+                                Orientation="Horizontal" 
+                                HorizontalScrollBarVisibility="Default" 
+                                Margin="10">
+
+                                <FlexLayout
+                                    Wrap="NoWrap"
+                                    Direction="Row"
+                                    HeightRequest="50"
+                                    JustifyContent="End">
+
+                                    <BindableLayout.ItemsSource>
+                                        <MultiBinding Converter="{StaticResource DevicePropertyToHumanConverter}">
+                                            <Binding Path="DeviceProperty.Tag" />
+                                            <Binding Path="DeviceProperty.Value" />
+                                        </MultiBinding> 
+                                    </BindableLayout.ItemsSource>
+
+                                    <BindableLayout.ItemTemplate>
+                                        <DataTemplate>
+                                            <Frame
+                                                Padding="10,4"
+                                                Margin="4"
+                                                CornerRadius="12"
+                                                BackgroundColor="#EEEEEE"
+                                                HasShadow="False">
+                                                <Label
+                                                    Text="{Binding}"
+                                                    FontSize="16"
+                                                    TextColor="Black" />
+                                            </Frame>
+                                        </DataTemplate>
+                                    </BindableLayout.ItemTemplate>
+
+                                </FlexLayout>
+                            </ScrollView>
+
+
+                            
 
                             <ImageButton Grid.Column="2"
                                     Source="{mi:Material Icon=Edit}"   

@@ -65,30 +65,30 @@ public partial class PropertyListView : ContentView
 
     private async void EditProperty(DevicePropertyInfo info)
     {
-        Debug.WriteLine($"I'm here: {info.Name}");
+        Debug.WriteLine($"I'm here: {info.DeviceProperty.Tag}");
 
         var taskCompletionSource = new TaskCompletionSource<string>();
 
-        await Navigation.PushModalAsync(new SetPropertyModal(taskCompletionSource)
-        {
-            DeviceUID = info.DeviceUID,
-            Name = info.Name,
-            PlaceHolder = info.PlaceHolder,
-            Value = info.Value
-        });
+        // await Navigation.PushModalAsync(new SetPropertyModal(taskCompletionSource)
+        // {
+        //     DeviceUID = info.DeviceUID,
+        //     Name = info.Name,
+        //     PlaceHolder = info.PlaceHolder,
+        //     Value = info.Value
+        // });
 
-        try
-        {
-            var result = await taskCompletionSource.Task;
-            if (result != null) //always good
-            {
-                // do something
-            }
-        }
-        catch
-        {
-            //operation cancelled!
-        }
+        // try
+        // {
+        //     var result = await taskCompletionSource.Task;
+        //     if (result != null) //always good
+        //     {
+        //         // do something
+        //     }
+        // }
+        // catch
+        // {
+        //     //operation cancelled!
+        // }
     } 
 
 }
