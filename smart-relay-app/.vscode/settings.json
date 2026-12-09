@@ -1,3 +1,4 @@
 {
-    "dotnet.defaultSolution": "Clab.Smart.Relay.sln"
+    "dotnet.defaultSolution": "Clab.Smart.Relay.sln",
+    "maui.configuration.useLaunchJsonConfigurations": true
 }

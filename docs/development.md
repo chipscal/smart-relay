@@ -49,6 +49,8 @@ dotnet build .\smart-relay-app\Clab.Smart.Relay.App\Clab.Smart.Relay.App.csproj 
 
 To run it, select **Windows Machine** or the relevant Android device or emulator in your MAUI development environment. The app needs IPv4 connectivity to the main device for UDP discovery and TCP connectivity to its advertised broker. Use a target on the same local network to validate discovery.
 
+In VS Code, open the `smart-relay-app` folder and choose **Smart Relay (Windows)** in **Run and Debug** to launch on Windows. For Android, choose a phone or emulator with **.NET MAUI: Select Startup Device**, then use **Smart Relay (Selected Device)**. Press F5 to start the selected configuration.
+
 For a migration smoke check, launch the app on both platforms, confirm the Shell and **Scan** page render, and check that the known broker appears in the scan results. If a sideloaded package is available, check whether you can install the new package over it using the same signing identity.
 
 ## Bench checks
