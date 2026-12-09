@@ -93,6 +93,8 @@ public partial class DevicePage : ContentPage
         var device = FindCurrentDevice();
         DeviceHeader.Title = device?.DeviceUID ?? string.Empty;
         DeviceHeader.Model = device?.ModelName ?? string.Empty;
+        DeviceHeader.UpdateTelemetryDetails(device?.HardwareRev, device?.SoftwareRev,
+                device?.RelayOutputCount ?? 0, device?.LatchOutputCount ?? 0);
         DeviceStatus.DeviceStatus.Clear();
         PropertyList.DeviceProperties.Clear();
         RuleList.DeviceRules.Clear();
