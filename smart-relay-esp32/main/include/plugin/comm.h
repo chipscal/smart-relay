@@ -34,6 +34,10 @@ namespace clab::plugins {
     /// @return ESP_OK on success.
     esp_err_t comm_pub_message(const char *topic, const uint8_t *payload, size_t payload_size);
 
+    /// @brief Read the current I/O and publish a complete telemetry frame over MQTT.
+    /// @return ESP_OK on success.
+    esp_err_t comm_pub_telemetry();
+
     /// @brief Subscribe to topic messages
     /// @param topic to subscribe
     /// @param callback to execute whenever topic message is received

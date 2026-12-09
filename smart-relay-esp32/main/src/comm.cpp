@@ -16,6 +16,7 @@
 #include <unordered_map>
 
 #include "iot_services/iot_services.h"
+#include "iot_services/io_service.h"
 #include "iot_services/rtc_service.h"
 #include "iot_services/storage_service.h"
 #include "iot_services/wifi_service.h"
@@ -233,6 +234,36 @@ namespace clab::plugins {
         }
 
         return ESP_OK;
+    }
+
+    esp_err_t comm_pub_telemetry() {
+        constexpr size_t timestamp_size = sizeof(uint32_t);
+        constexpr size_t report_size = clab::iot_services::io_buffer_report_size;
+        constexpr char model_name[] = MODEL_NAME;
+        uint8_t frame[timestamp_size + report_size + sizeof(model_name)];
+
+        esp_err_t result = clab::iot_services::io_buffer_report(frame + timestamp_size, report_size, true);
+        if (result != ESP_OK) {
+            return result;
+        }
+
+        uint32_t timestamp = clab::iot_services::rtc_get_utc();
+        if (!clab::iot_services::is_little_endian()) {
+            timestamp = clab::iot_services::swap_uint32(timestamp);
+        }
+        memcpy(frame, &timestamp, timestamp_size);
+        memcpy(frame + timestamp_size + report_size, model_name, sizeof(model_name));
+
+        // Mbed TLS requires space for a terminator beyond the encoded bytes.
+        uint8_t encoded[4 * ((sizeof(frame) + 2) / 3) + 1];
+        size_t encoded_size;
+        if (mbedtls_base64_encode(encoded, sizeof(encoded), &encoded_size, frame, sizeof(frame)) != 0) {
+            return ESP_FAIL;
+        }
+
+        char topic[sizeof("/dev/") + CONFIG_IOT_DEVICEUID_MAX_SIZE + sizeof("/telem") - 1];
+        snprintf(topic, sizeof(topic), "/dev/%s/telem", comm_get_device_uid());
+        return comm_pub_message(topic, encoded, encoded_size);
     }
 
     esp_err_t comm_sub_message(const char *topic, comm_message_callback_t callback) {

@@ -60,13 +60,6 @@ namespace clab::plugins {
         memset(&latest_o, 0, sizeof(clab::iot_services::des_status_t));
         clab::iot_services::dev_status_t actual_status(buffer, sizeof(buffer));
 
-        char topic_buffer[64];
-        sprintf(topic_buffer, "/dev/%s/telem", clab::plugins::comm_get_device_uid());
-
-        size_t  encoded_size;
-        uint8_t encoded_buffer[clab::iot_services::alligned_big_enough(clab::iot_services::io_buffer_report_size * 2)];
-
-
         while (true) {
             vTaskDelay(pdMS_TO_TICKS(CONFIG_CONTROL_LOOP_INTERVAL_MILLIS));
 
@@ -94,22 +87,11 @@ namespace clab::plugins {
 
             if (control_task_loop_cnt - control_latest_telem_loop_cnt > CONFIG_CONTROL_SEND_STATUS_MAX_EVERY_LOOPS &&
                     (tmp_latest_o.latch_mask != latest_o.latch_mask || tmp_latest_o.relay_mask != latest_o.relay_mask)) {
-                
-                result = clab::iot_services::io_buffer_report(buffer, sizeof(buffer), true);
-                if (result == ESP_OK) {
-                    ESP_LOGI(TAG, "Sending telemetry due output ports change!");
-                    if (mbedtls_base64_encode((unsigned char *)encoded_buffer, sizeof(encoded_buffer), 
-                            &encoded_size, buffer, clab::iot_services::io_buffer_report_size) < 0) {
-                        ESP_LOGE(TAG, "Unable to byte64 encode telemetry, too big!");
-                        return;
-                    }
-                    if (encoded_size == 256) {
-                        ESP_LOGE(TAG, "Unable to null terminate encoded telemetry, too big!");
-                        return;
-                    }
-                    encoded_buffer[encoded_size] = '\0';
 
-                    clab::plugins::comm_pub_message(topic_buffer, encoded_buffer, encoded_size);
+                ESP_LOGI(TAG, "Sending telemetry after an output change");
+                result = clab::plugins::comm_pub_telemetry();
+                if (result != ESP_OK) {
+                    ESP_LOGE(TAG, "Cannot publish output-change telemetry: %s", esp_err_to_name(result));
                 }
                 control_latest_telem_loop_cnt = control_task_loop_cnt;
             }
