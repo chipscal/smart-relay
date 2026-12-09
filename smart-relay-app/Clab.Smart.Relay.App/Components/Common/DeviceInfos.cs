@@ -16,8 +16,8 @@ public class DeviceProgramInfo
 
 public class DevicePropertyInfo
 {
-    public string           DeviceUID           { get; set; }
-    public DeviceProperty   DeviceProperty      { get; set; }
+    public string                 DeviceUID       { get; set; }
+    public DevicePropertySnapshot DeviceProperty { get; set; }
 }
 
 public class DeviceRuleInfo

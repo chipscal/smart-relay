@@ -48,6 +48,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
     private static uint _lastQueryTimestamp;
 
     private readonly MQTTClient _mqttClient = mqttClient;
+    private readonly object _stateLock = new();
     private readonly object _subscriptionLock = new();
     private readonly object _propertyQueryLock = new();
     private readonly Dictionary<string, PropertyQuery> _propertyQueries = new();
@@ -101,7 +102,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
             if (!_propertyQueries.TryGetValue(alias, out query) || !query.HasStarted)
                 query = null;
         }
-        lock (this)
+        lock (_stateLock)
         {
             var property = Properties.GetOrAdd(tag, _ => new DeviceSettableProperty(this, _mqttClient) { Tag = tag });
             property.Value = Encoding.UTF8.GetString(payload);
@@ -147,6 +148,22 @@ public class Device(string deviceUID, MQTTClient mqttClient)
     }
 
     public void RefreshFromTelemetry(ArraySegment<byte> payload)
+    {
+        lock (_stateLock)
+            ApplyTelemetry(payload);
+    }
+
+    internal DeviceSnapshot GetSnapshot()
+    {
+        lock (_stateLock)
+        {
+            return new DeviceSnapshot(ModelName, HardwareRev, SoftwareRev, RelayOutputCount, LatchOutputCount,
+                    Telemetry.Values.Select(property => new DevicePropertySnapshot(property.Tag, property.Value)).ToArray(),
+                    Properties.Values.Select(property => new DevicePropertySnapshot(property.Tag, property.Value)).ToArray());
+        }
+    }
+
+    private void ApplyTelemetry(ArraySegment<byte> payload)
     {
         // HREV|SREV|n_curr[0:3],n_volt[4:7]|n_pulse[0:3],n_temperature[4:7]
         // n_latch|n_relay|n_digital|reserved[0:7]
