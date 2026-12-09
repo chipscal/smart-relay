@@ -66,12 +66,16 @@ public class MQTTClient
 
     private MQTTNetCertificateProvider _mqttCertProvider;
 
-    IManagedMqttClient _mqttClient;
+    private readonly ManagedMqttClientOptions _options;
+    private readonly IManagedMqttClient       _mqttClient;
+    private volatile bool                    _isClosed;
+
+    public bool IsClosed => _isClosed;
 
     private TopicTree<List<MQTTMessageCallback>> _mqttSubscriptions = 
             new TopicTree<List<MQTTMessageCallback>>();
     
-    private SemaphoreSlim _mutex = new SemaphoreSlim(1, 1);
+    private readonly SemaphoreSlim _mutex = new(1, 1);
 
     public MQTTClient(MqttSettings settings)
     {
@@ -113,8 +117,8 @@ public class MQTTClient
         builder.WithProtocolVersion(MQTTnet.Formatter.MqttProtocolVersion.V500);                
         
         // Create client options objects
-        ManagedMqttClientOptions options = new ManagedMqttClientOptionsBuilder()
-                                .WithAutoReconnectDelay(TimeSpan.FromSeconds(60))
+        _options = new ManagedMqttClientOptionsBuilder()
+                                .WithAutoReconnectDelay(TimeSpan.FromSeconds(5))
                                 .WithClientOptions(builder.Build())
                                 .Build();
 
@@ -124,25 +128,66 @@ public class MQTTClient
         // Set up handlers
         _mqttClient.ApplicationMessageReceivedAsync += OnMessageReceivedAsync;
 
-        // Starts a connection with the Broker
-        _mqttClient.StartAsync(options).GetAwaiter().GetResult();
     }
+
+    public Task StartAsync() => _mqttClient.StartAsync(_options);
 
     public async Task CloseAsync()
     {
-        await _mqttClient.StopAsync();
+        await _mutex.WaitAsync();
+        try
+        {
+            if (_isClosed)
+                return;
+
+            _isClosed = true;
+            _mqttSubscriptions = new TopicTree<List<MQTTMessageCallback>>();
+        }
+        finally
+        {
+            _mutex.Release();
+        }
+
+        try
+        {
+            await _mqttClient.StopAsync();
+        }
+        finally
+        {
+            _mqttClient.Dispose();
+        }
     }
 
-    private async Task OnMessageReceivedAsync(MqttApplicationMessageReceivedEventArgs obj)
+    private async Task OnMessageReceivedAsync(MqttApplicationMessageReceivedEventArgs args)
     {
-        foreach (var callbackList in _mqttSubscriptions.GetTreeMatches(obj.ApplicationMessage.Topic))
+        var message = args.ApplicationMessage;
+        MQTTMessageCallback[] callbacks;
+        await _mutex.WaitAsync();
+        try
         {
-            foreach (var callback in callbackList) 
+            callbacks = _mqttSubscriptions.GetTreeMatches(message.Topic).SelectMany(list => list).ToArray();
+        }
+        finally
+        {
+            _mutex.Release();
+        }
+
+        foreach (var callback in callbacks)
+        {
+            _ = Task.Run(async () =>
             {
-                var task = Task.Run(async () => {
-                    await callback(obj.ApplicationMessage.Topic, obj.ApplicationMessage.PayloadSegment);
-                });
-            }
+                if (_isClosed)
+                    return;
+
+                try
+                {
+                    await callback(message.Topic, message.PayloadSegment);
+                }
+                catch (Exception exception)
+                {
+                    Debug.WriteLine($"MQTT message callback failed with {exception.GetType().Name}.");
+                }
+            });
         }
     }
 
@@ -151,6 +196,9 @@ public class MQTTClient
         await _mutex.WaitAsync();
         try
         {
+            if (_isClosed)
+                return;
+
             TopicTreeNode<List<MQTTMessageCallback>> node = _mqttSubscriptions.TryTreeFind(topic);
             if (node != null)
             {
@@ -170,7 +218,7 @@ public class MQTTClient
                 {
                     if (afterMqttTopics.Where(t => t == entry).Count() == 0) //topic removed from root as is more specific
                     {
-                        await _mqttClient.UnsubscribeAsync(topic);
+                        await _mqttClient.UnsubscribeAsync(entry);
                     }
                 }
                 
@@ -194,6 +242,9 @@ public class MQTTClient
         await _mutex.WaitAsync();
         try
         {
+            if (_isClosed)
+                return;
+
             TopicTreeNode<List<MQTTMessageCallback>> node = _mqttSubscriptions.TryTreeFind(topic);
             if (node == null)
                 throw new InvalidOperationException($"Topic <<{topic}>> not subscribed!");
@@ -236,7 +287,7 @@ public class MQTTClient
                                 .WithPayload(payload)
                                 .Build();
         
-        await _mqttClient.EnqueueAsync(toPublish);
+        await EnqueueMessageAsync(toPublish);
     }
 
     public async Task EnqueueMessageAsync(string topic, byte[] payload)
@@ -246,7 +297,7 @@ public class MQTTClient
                                 .WithPayload(payload)
                                 .Build();
         
-        await _mqttClient.EnqueueAsync(toPublish);
+        await EnqueueMessageAsync(toPublish);
     }
 
     public async Task EnqueueMessageAsync(string topic, ArraySegment<byte> payload)
@@ -256,6 +307,20 @@ public class MQTTClient
                                 .WithPayload(payload)
                                 .Build();
         
-        await _mqttClient.EnqueueAsync(toPublish);
+        await EnqueueMessageAsync(toPublish);
+    }
+
+    private async Task EnqueueMessageAsync(MqttApplicationMessage message)
+    {
+        await _mutex.WaitAsync();
+        try
+        {
+            if (!_isClosed)
+                await _mqttClient.EnqueueAsync(message);
+        }
+        finally
+        {
+            _mutex.Release();
+        }
     }
 }
