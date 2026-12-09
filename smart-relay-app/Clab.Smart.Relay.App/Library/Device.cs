@@ -42,55 +42,77 @@ public class Device(string deviceUID, MQTTClient mqttClient)
     public event EventHandler OnTelemetryUpdate;
     public event EventHandler OnPropertyChanged;
 
-    private  MQTTClient _mqttClient = mqttClient;
+    private static readonly TimeSpan PropertyQueryTimeout = TimeSpan.FromSeconds(3);
+    private static readonly Regex PropertyValueTopic = new(@"^/dev/(\w+)/prop/(\w+)/value$");
+    private static readonly object QueryTimestampLock = new();
+    private static uint _lastQueryTimestamp;
+
+    private readonly MQTTClient _mqttClient = mqttClient;
+    private readonly object _subscriptionLock = new();
+    private readonly object _propertyQueryLock = new();
+    private readonly Dictionary<string, PropertyQuery> _propertyQueries = new();
+    private Task _selfRefreshSubscriptions;
     private long _lastTelemetryTimestamp;
 
     internal long LastTelemetryTimestamp => Volatile.Read(ref _lastTelemetryTimestamp);
 
-    public async Task EnableSelfRefresh()
+    private sealed class PropertyQuery(uint timestamp)
+    {
+        public uint Timestamp { get; } = timestamp;
+        public int WaiterCount { get; set; }
+        public bool HasStarted { get; set; }
+        public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    public Task EnableSelfRefresh()
+    {
+        lock (_subscriptionLock)
+        {
+            if (_selfRefreshSubscriptions == null || _selfRefreshSubscriptions.IsFaulted)
+                _selfRefreshSubscriptions = SubscribeForSelfRefreshAsync();
+
+            return _selfRefreshSubscriptions;
+        }
+    }
+
+    private async Task SubscribeForSelfRefreshAsync()
     {
         var telemTopic = string.Format(TelemTopicFormat, DeviceUID);
         await _mqttClient.SubscribeAsync(telemTopic, RefreshFromTelemetryHandle);
 
         var propTopic = string.Format(PropValueTopicFormat, DeviceUID, "+");
-        await _mqttClient.SubscribeAsync(propTopic, CreateRefreshPropertyHandle);
+        await _mqttClient.SubscribeAsync(propTopic, OnPropertyValueReceivedAsync);
 
-        //Note: to speed up we register a dummy callback so to avoid to mqtt subscribe and unsubscribe for each command 
         var ackTopic = string.Format(CmdAckTopicFormat, DeviceUID, "+", "#");
-        await _mqttClient.SubscribeAsync(ackTopic, LogCommandFailure);
-
+        await _mqttClient.SubscribeAsync(ackTopic, OnCommandResponseAsync);
     }
 
-    private async Task CreateRefreshPropertyHandle(string topic, ArraySegment<byte> payload)
+    private Task OnPropertyValueReceivedAsync(string topic, ArraySegment<byte> payload)
     {
-        const string topicMatch = @"prop/(\w+)/value$";
+        var match = PropertyValueTopic.Match(topic);
+        if (!match.Success || match.Groups[1].Value != DeviceUID)
+            return Task.CompletedTask;
 
-        var propNameRegex = new Regex(topicMatch);
-        var match = propNameRegex.Match(topic);
-        if (!match.Success) 
+        var alias = match.Groups[2].Value;
+        var tag = DevicePropertyUtils.FromAlias(alias);
+        PropertyQuery query;
+        lock (_propertyQueryLock)
         {
-            Debug.WriteLine("Received malformed topic string???");
-            return;
+            if (!_propertyQueries.TryGetValue(alias, out query) || !query.HasStarted)
+                query = null;
+        }
+        lock (this)
+        {
+            var property = Properties.GetOrAdd(tag, _ => new DeviceSettableProperty(this, _mqttClient) { Tag = tag });
+            property.Value = Encoding.UTF8.GetString(payload);
+            property.LastUpdate = DateTime.UtcNow;
         }
 
-        var tag = DevicePropertyUtils.FromAlias(match.Groups[1].Value);
-
-
-        lock(this)
-        {
-            DeviceSettableProperty toUpsert = Properties.GetValueOrDefault(tag);
-            if (toUpsert == null)
-            {
-                toUpsert = new DeviceSettableProperty(this, _mqttClient);
-                Properties[tag] = toUpsert;
-            }
-
-            toUpsert.Tag = tag;
-            toUpsert.Value = Encoding.UTF8.GetString(payload);
-            toUpsert.LastUpdate = DateTime.UtcNow;
-        }
+        if (query != null)
+            CompletePropertyQuery(alias, query, true);
 
         OnPropertyChanged?.Invoke(this, EventArgs.Empty);
+        return Task.CompletedTask;
     }
 
     private async Task RefreshFromTelemetryHandle(string topic, ArraySegment<byte> payload)
@@ -100,21 +122,28 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         OnTelemetryUpdate?.Invoke(this, EventArgs.Empty);
     }
 
-    private async Task LogCommandFailure(string topic, ArraySegment<byte> payload)
+    private Task OnCommandResponseAsync(string topic, ArraySegment<byte> payload)
     {
-        var decoded = Convert.FromBase64String(Encoding.UTF8.GetString(payload));
-            
-        var buffer = new byte[sizeof(uint)];
-        Array.Copy(decoded, 0, buffer, 0, sizeof(uint));
-        if (!BitConverter.IsLittleEndian)
-            Array.Reverse(buffer, 0, sizeof(uint));
-        
-        var recvTs = BitConverter.ToUInt32(buffer);
+        if (!topic.EndsWith("/nack", StringComparison.Ordinal))
+            return Task.CompletedTask;
 
-        if (topic.ToLowerInvariant().EndsWith("/nack"))
+        Span<byte> buffer = stackalloc byte[sizeof(uint)];
+        if (!Convert.TryFromBase64String(Encoding.UTF8.GetString(payload), buffer, out var length) || length != buffer.Length)
+            return Task.CompletedTask;
+
+        var timestamp = BinaryPrimitives.ReadUInt32LittleEndian(buffer);
+        Debug.WriteLine($"Command[{timestamp}] topic: {topic} result: fail");
+        if (topic == string.Format(CmdAckTopicFormat, DeviceUID, "query", "nack"))
         {
-            Debug.WriteLine($"Command[{recvTs}] topic: {topic} result: fail");
+            KeyValuePair<string, PropertyQuery> request;
+            lock (_propertyQueryLock)
+                request = _propertyQueries.FirstOrDefault(entry => entry.Value.HasStarted && entry.Value.Timestamp == timestamp);
+
+            if (request.Value != null)
+                CompletePropertyQuery(request.Key, request.Value, false);
         }
+
+        return Task.CompletedTask;
     }
 
     public void RefreshFromTelemetry(ArraySegment<byte> payload)
@@ -445,26 +474,98 @@ public class Device(string deviceUID, MQTTClient mqttClient)
 
     public async Task<bool> TryQueryProperty(DeviceTags tag, CancellationToken cancellationToken = default)
     {
-        DeviceProperty property = null;
-        if (tag.IsSettableProperty())
+        if (_mqttClient.IsClosed || cancellationToken.IsCancellationRequested)
+            return false;
+
+        var alias = tag.ToAlias();
+        PropertyQuery query;
+        bool sendRequest;
+        lock (_propertyQueryLock)
         {
-            property = new DeviceSettableProperty(this, _mqttClient)
+            sendRequest = !_propertyQueries.TryGetValue(alias, out query);
+            if (sendRequest)
             {
-                Tag = tag,
-                LastUpdate = DateTime.UnixEpoch,
-                LastSync = DateTime.UnixEpoch
-            };
+                query = new PropertyQuery(NextQueryTimestamp());
+                _propertyQueries.Add(alias, query);
+            }
+
+            query.WaiterCount++;
         }
-        else
+
+        try
         {
-            property = new DeviceProperty(this)
-            {
-                Tag = tag,
-                LastUpdate = DateTime.UnixEpoch,
-            };
+            if (sendRequest)
+                _ = SendPropertyQueryAsync(alias, query);
+
+            return await query.Completion.Task.WaitAsync(cancellationToken);
         }
-        
-        return await property.QueryAsync(cancellationToken);
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            lock (_propertyQueryLock)
+            {
+                if (--query.WaiterCount == 0)
+                    CompletePropertyQuery(alias, query, false);
+            }
+        }
+    }
+
+    private async Task SendPropertyQueryAsync(string alias, PropertyQuery query)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_mqttClient.SessionClosedToken);
+        timeout.CancelAfter(PropertyQueryTimeout);
+        using var expiry = timeout.Token.Register(() => CompletePropertyQuery(alias, query, false));
+
+        try
+        {
+            await EnableSelfRefresh().WaitAsync(timeout.Token);
+            lock (_propertyQueryLock)
+            {
+                if (query.Completion.Task.IsCompleted)
+                    return;
+
+                query.HasStarted = true;
+            }
+
+            var topic = string.Format(CmdExecTopicFormat, DeviceUID, "query");
+            var payload = GenerateMQTTCommandPayload(unchecked((int)query.Timestamp), Encoding.UTF8.GetBytes(alias));
+            if (await _mqttClient.TryPublishAsync(topic, payload, timeout.Token))
+                await query.Completion.Task;
+        }
+        catch (Exception exception)
+        {
+            if (exception is not OperationCanceledException)
+                Debug.WriteLine($"Property query failed with {exception.GetType().Name}.");
+        }
+        finally
+        {
+            CompletePropertyQuery(alias, query, false);
+        }
+    }
+
+    private void CompletePropertyQuery(string alias, PropertyQuery query, bool success)
+    {
+        lock (_propertyQueryLock)
+        {
+            if (!_propertyQueries.TryGetValue(alias, out var currentQuery) || currentQuery != query)
+                return;
+
+            _propertyQueries.Remove(alias);
+            query.Completion.TrySetResult(success);
+        }
+    }
+
+    private static uint NextQueryTimestamp()
+    {
+        lock (QueryTimestampLock)
+        {
+            var unixTime = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            _lastQueryTimestamp = Math.Max(unixTime, _lastQueryTimestamp + 1);
+            return _lastQueryTimestamp;
+        }
     }
     
     public async Task<bool> AcknowledgedCommandAsync(string command, ArraySegment<byte> payload, CancellationToken cancellationToken = default)
@@ -537,10 +638,9 @@ public class DeviceProperty(Device device)
     protected Device    _device = device;
 
 
-    public async Task<bool> QueryAsync(CancellationToken cancellationToken = default)
+    public Task<bool> QueryAsync(CancellationToken cancellationToken = default)
     {
-        var payload = Encoding.UTF8.GetBytes(Tag.ToAlias());
-        return await _device.AcknowledgedCommandAsync("query", payload, cancellationToken);
+        return _device.TryQueryProperty(Tag, cancellationToken);
     }
 }
 

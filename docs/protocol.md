@@ -30,7 +30,7 @@ Topic paths include the leading `/`. The app and device models identify properti
 | `/dev/{uid}/cmd/{command}/ack` | Firmware | Base64-encoded copy of the command timestamp when the handler returns an acknowledgment. |
 | `/dev/{uid}/cmd/{command}/nack` | Firmware | Base64-encoded copy of the command timestamp on a negative acknowledgment. |
 
-The `query` command appends the UTF-8 property alias after the timestamp. A successful query publishes only `/value`. A query that cannot locate the property can return `/nack`. The current app helper waits for an acknowledgment, so a successful query can update the device model while the waiting caller remains pending. Firmware also recognizes latch `refresh`, `restart`, and `restart-hard`.
+The `query` command appends the UTF-8 property alias after the timestamp. A successful query publishes `/value` for that device and alias. A query that cannot locate the property can return `/nack` with the command timestamp. The app allows up to three seconds for either reply. Concurrent callers querying the same alias on the same device share one MQTT request and can cancel their waits independently. The app increments the query timestamp when needed to distinguish requests it issues in the same second. A `/value` message carries the property value alone, so the app matches it by device and alias. Firmware also recognizes latch `refresh`, `restart`, and `restart-hard`.
 
 Sources for dispatch and payload handling are [firmware `control.cpp`](../smart-relay-esp32/main/src/control.cpp), [app `Device.cs`](../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs), and [app aliases in `DeviceTags.cs`](../smart-relay-app/Clab.Smart.Relay.App/Library/DeviceTags.cs).
 
