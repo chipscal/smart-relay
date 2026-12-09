@@ -43,6 +43,9 @@ public class Device(string deviceUID, MQTTClient mqttClient)
     public event EventHandler OnPropertyChanged;
 
     private  MQTTClient _mqttClient = mqttClient;
+    private long _lastTelemetryTimestamp;
+
+    internal long LastTelemetryTimestamp => Volatile.Read(ref _lastTelemetryTimestamp);
 
     public async Task EnableSelfRefresh()
     {
@@ -415,6 +418,8 @@ public class Device(string deviceUID, MQTTClient mqttClient)
                 Properties[tag] = propToUpsert;
             }
         }
+
+        Volatile.Write(ref _lastTelemetryTimestamp, Stopwatch.GetTimestamp());
     }
 
     public async Task RestartAsync()
