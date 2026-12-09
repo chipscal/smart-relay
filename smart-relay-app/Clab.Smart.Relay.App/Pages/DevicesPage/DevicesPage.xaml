@@ -4,7 +4,7 @@
              x:Class="Clab.Smart.Relay.App.DevicesPage">
 
     <ScrollView>
-        <Grid RowDefinitions="Auto,5*, 0.5*" ColumnDefinitions="*,*,*"
+        <Grid RowDefinitions="Auto,Auto,5*,Auto,Auto" ColumnDefinitions="*,*,*"
             Padding="30,30">
 
             <Label Grid.Row="0" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
@@ -13,7 +13,9 @@
                 SemanticProperties.HeadingLevel="Level2" />
 
             
-            <CollectionView Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3"
+            <Label Grid.Row="1" Grid.ColumnSpan="3" x:Name="BrokerStatus" />
+
+            <CollectionView Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3"
                     ItemsSource="{Binding Items}" 
                     SelectionMode="Single" 
                     x:Name="DeviceCollectionView"
@@ -79,13 +81,15 @@
             </CollectionView>
 
 
-            <Button Grid.Row="4" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
+            <Button Grid.Row="3" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
                 x:Name="ConnectBtn"
                 Text="Connect" 
                 SemanticProperties.Hint="Connects to selected Device"
                 Clicked="OnConnectClicked"
                 HorizontalOptions="Fill" />
 
+            <Button Grid.Row="4" Grid.ColumnSpan="3" x:Name="ChangeBrokerBtn"
+                    Text="Change broker" Clicked="OnChangeBrokerClicked" />
 
         </Grid>
     </ScrollView>

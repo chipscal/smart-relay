@@ -12,36 +12,16 @@ namespace Clab.Smart.Relay.App;
 public partial class DevicePage : ContentPage
 {
 
-    private string _deviceUID = null;
+    private string _deviceUID;
+    private Device _device;
+
     public string DeviceUID 
     {
         get => _deviceUID; 
         set
         {
-            if (value == _deviceUID)
-                return;
-
-            if (_deviceUID != null && AppState.KnownDevices.TryGetValue(_deviceUID, out Device oldDevice))
-            {
-                oldDevice.OnTelemetryUpdate -= BeginRefreshDeviceStatusAndProperties;
-                oldDevice.OnPropertyChanged -= BeginRefreshDeviceStatusAndProperties;
-            }
-
             _deviceUID = value;
-            
-
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                UpdateDeviceStatusAndProperties(); 
-
-                if (AppState.KnownDevices.TryGetValue(_deviceUID, out Device device))
-                {
-                    device.OnTelemetryUpdate += BeginRefreshDeviceStatusAndProperties;
-                    device.OnPropertyChanged += BeginRefreshDeviceStatusAndProperties;
-                }
-
-                MainThread.InvokeOnMainThreadAsync(ScanAllProperties);
-            });
+            MainThread.BeginInvokeOnMainThread(BindDevice);
         }
     }
 
@@ -66,22 +46,59 @@ public partial class DevicePage : ContentPage
         BindingContext = this;
     }
 
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        BindDevice();
+    }
+
+    private Device FindCurrentDevice()
+    {
+        return DeviceUID != null && AppState.KnownDevices.TryGetValue(DeviceUID, out var device) ? device : null;
+    }
+
+    private void BindDevice()
+    {
+        var device = FindCurrentDevice();
+        if (_device == device)
+            return;
+
+        if (_device != null)
+        {
+            _device.OnTelemetryUpdate -= BeginRefreshDeviceStatusAndProperties;
+            _device.OnPropertyChanged -= BeginRefreshDeviceStatusAndProperties;
+        }
+
+        _device = device;
+        UpdateDeviceStatusAndProperties();
+        if (device == null)
+            return;
+
+        device.OnTelemetryUpdate += BeginRefreshDeviceStatusAndProperties;
+        device.OnPropertyChanged += BeginRefreshDeviceStatusAndProperties;
+        _ = ScanAllPropertiesAsync(device);
+    }
+
     private void BeginRefreshDeviceStatusAndProperties(object sender, EventArgs e)
     {
         MainThread.BeginInvokeOnMainThread(() =>
         {
-            UpdateDeviceStatusAndProperties(); 
+            if (ReferenceEquals(sender, FindCurrentDevice()))
+                UpdateDeviceStatusAndProperties();
         });
     }
 
     private void UpdateDeviceStatusAndProperties()
     {
-        if (AppState.KnownDevices.TryGetValue(DeviceUID, out Device device))
-        {
-            DeviceHeader.Title = DeviceUID;
-            DeviceHeader.Model = device.ModelName;
+        var device = FindCurrentDevice();
+        DeviceHeader.Title = device?.DeviceUID ?? string.Empty;
+        DeviceHeader.Model = device?.ModelName ?? string.Empty;
+        DeviceStatus.DeviceStatus.Clear();
+        PropertyList.DeviceProperties.Clear();
+        RuleList.DeviceRules.Clear();
 
-            DeviceStatus.DeviceStatus.Clear();
+        if (device != null)
+        {
             foreach (var info in device.Telemetry.Values
                     .OrderBy(t => t.Tag)
                     .Select(t => new DevicePropertyInfo { DeviceUID = DeviceUID, DeviceProperty = t }))
@@ -89,7 +106,6 @@ public partial class DevicePage : ContentPage
                 DeviceStatus.DeviceStatus.Add(info);
             }
 
-            PropertyList.DeviceProperties.Clear();
             foreach (var prop in device.Properties.Values
                     .Where(p => !p.Tag.IsControlProperty())
                     .OrderBy(p => p.Tag)
@@ -98,7 +114,6 @@ public partial class DevicePage : ContentPage
                 PropertyList.DeviceProperties.Add(prop);
             }
 
-            RuleList.DeviceRules.Clear();
             foreach (var prop in device.Properties.Values
                     .Where(p => p.Tag >= DeviceTags.RULE1 && p.Tag <= DeviceTags.RULE32)
                     .OrderBy(p => p.Tag)
@@ -122,29 +137,31 @@ public partial class DevicePage : ContentPage
         }
     }
 
-    private async Task ScanAllProperties()
+    private async Task ScanAllPropertiesAsync(Device device)
     {
-        if (AppState.KnownDevices.TryGetValue(DeviceUID, out Device device))
+        foreach (var prop in device.Properties.Values)
         {
-            foreach (var prop in device.Properties.Values)
-            {
-                await prop.QueryAsync();
-            }
+            if (device != FindCurrentDevice())
+                return;
 
-            for (int k = 0; k < 32; k++)
-            {
-                var tag = DeviceTags.PROG1 + k;
-                if (!device.Properties.ContainsKey(tag))
-                {
-                    await device.TryQueryProperty(tag);
-                }
-                
-                tag = DeviceTags.RULE1 + k;
-                if (!device.Properties.ContainsKey(tag))
-                {
-                    await device.TryQueryProperty(tag);
-                }
-            }
+            await prop.QueryAsync();
+        }
+
+        for (int k = 0; k < 32; k++)
+        {
+            if (device != FindCurrentDevice())
+                return;
+
+            var tag = DeviceTags.PROG1 + k;
+            if (!device.Properties.ContainsKey(tag))
+                await device.TryQueryProperty(tag);
+
+            if (device != FindCurrentDevice())
+                return;
+
+            tag = DeviceTags.RULE1 + k;
+            if (!device.Properties.ContainsKey(tag))
+                await device.TryQueryProperty(tag);
         }
     }
 

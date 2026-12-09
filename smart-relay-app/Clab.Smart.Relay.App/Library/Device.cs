@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -35,8 +36,8 @@ public class Device(string deviceUID, MQTTClient mqttClient)
     public int      RelayOutputCount            { get; private set; }
     public int      LatchOutputCount            { get; private set; }
 
-    public Dictionary<DeviceTags, DeviceProperty>              Telemetry       { get; set; } = new Dictionary<DeviceTags, DeviceProperty>();
-    public Dictionary<DeviceTags, DeviceSettableProperty>      Properties      { get; set; } = new Dictionary<DeviceTags, DeviceSettableProperty>();
+    public ConcurrentDictionary<DeviceTags, DeviceProperty>         Telemetry  { get; } = new();
+    public ConcurrentDictionary<DeviceTags, DeviceSettableProperty> Properties { get; } = new();
 
     public event EventHandler OnTelemetryUpdate;
     public event EventHandler OnPropertyChanged;
@@ -86,14 +87,14 @@ public class Device(string deviceUID, MQTTClient mqttClient)
             toUpsert.LastUpdate = DateTime.UtcNow;
         }
 
-        OnPropertyChanged(this, EventArgs.Empty);
+        OnPropertyChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private async Task RefreshFromTelemetryHandle(string topic, ArraySegment<byte> payload)
     {
         RefreshFromTelemetry(payload);
 
-        OnTelemetryUpdate(this, EventArgs.Empty);
+        OnTelemetryUpdate?.Invoke(this, EventArgs.Empty);
     }
 
     private async Task LogCommandFailure(string topic, ArraySegment<byte> payload)
@@ -458,12 +459,12 @@ public class Device(string deviceUID, MQTTClient mqttClient)
             };
         }
         
-        return await property.QueryAsync();
+        return await property.QueryAsync(cancellationToken);
     }
     
     public async Task<bool> AcknowledgedCommandAsync(string command, ArraySegment<byte> payload, CancellationToken cancellationToken = default)
     {
-        if (command == null)
+        if (command == null || _mqttClient.IsClosed || cancellationToken.IsCancellationRequested)
             return false;
 
         var ts = (int)(DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds;
@@ -497,7 +498,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         
         await _mqttClient.EnqueueMessageAsync(topic, GenerateMQTTCommandPayload(ts, payload));
 
-        while (!cancellationToken.IsCancellationRequested && res <= -2)
+        while (!_mqttClient.IsClosed && !cancellationToken.IsCancellationRequested && res <= -2)
         {
             await Task.Delay(1000);
         }
