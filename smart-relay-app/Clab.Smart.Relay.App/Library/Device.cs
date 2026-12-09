@@ -160,14 +160,14 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         offset += 8;
 
         HardwareRev = new Version(hRev, 0);
-        SoftwareRev = new Version(sRev, 0);
+        SoftwareRev = new Version(sRev >> 4, sRev & 0x0F);
         CurrentInputCount = numCurrent;
         VoltageInputCount = numVoltage;
         PulseInputCount = numPulse;
         TemperatureInputCount = numTemperature;
 
         LatchOutputCount = numLatch;
-        RelayOutputCount = numLatch;
+        RelayOutputCount = numRelay;
         DigitalInputCount = numDigital;
 
         // Latch

@@ -4,7 +4,7 @@
              x:Class="Clab.Smart.Relay.App.DeviceHeaderView">
 
 
-    <HorizontalStackLayout Margin="10">
+    <Grid ColumnDefinitions="Auto,*" Margin="10">
         <Border 
             Background="{StaticResource Primary}"  
             Stroke="{StaticResource Secondary}"
@@ -23,7 +23,7 @@
                 Style="{StaticResource Headline}"
                 SemanticProperties.HeadingLevel="Level2" />
         </Border>
-        <VerticalStackLayout Margin="10">
+        <VerticalStackLayout Grid.Column="1" Margin="10">
             <Label x:Name="TitleLabel" Text="XXXXXXXXXXXX" 
                 FontSize="24"
                 HorizontalOptions="Start" 
@@ -33,7 +33,12 @@
                 FontSize="18"
                 HorizontalOptions="Start" 
                 VerticalOptions="Center" />
+
+            <VerticalStackLayout x:Name="TelemetryDetails" IsVisible="False" Margin="0,6,0,0" Spacing="2">
+                <Label x:Name="RevisionsLabel" FontSize="14" LineBreakMode="WordWrap" />
+                <Label x:Name="OutputsLabel" FontSize="14" LineBreakMode="WordWrap" />
+            </VerticalStackLayout>
         </VerticalStackLayout>
-    </HorizontalStackLayout>
+    </Grid>
 
 </ContentView>

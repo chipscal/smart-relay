@@ -57,4 +57,14 @@ public partial class DeviceHeaderView : ContentView
         InitializeComponent();
     }
 
+    internal void UpdateTelemetryDetails(Version hardwareRevision, Version softwareRevision, int relayCount, int latchCount)
+    {
+        TelemetryDetails.IsVisible = hardwareRevision != null && softwareRevision != null;
+        if (!TelemetryDetails.IsVisible)
+            return;
+
+        RevisionsLabel.Text = $"Hardware {hardwareRevision} · Software {softwareRevision}";
+        OutputsLabel.Text = $"Relays {relayCount} · Latches {latchCount}";
+    }
+
 }
