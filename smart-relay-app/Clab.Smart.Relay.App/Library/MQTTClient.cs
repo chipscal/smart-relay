@@ -68,9 +68,11 @@ public class MQTTClient
 
     private readonly ManagedMqttClientOptions _options;
     private readonly IManagedMqttClient       _mqttClient;
+    private readonly CancellationTokenSource  _sessionClosed = new();
     private volatile bool                    _isClosed;
 
     public bool IsClosed => _isClosed;
+    internal CancellationToken SessionClosedToken => _sessionClosed.Token;
 
     private TopicTree<List<MQTTMessageCallback>> _mqttSubscriptions = 
             new TopicTree<List<MQTTMessageCallback>>();
@@ -148,6 +150,7 @@ public class MQTTClient
             _mutex.Release();
         }
 
+        _sessionClosed.Cancel();
         try
         {
             await _mqttClient.StopAsync();
@@ -156,6 +159,20 @@ public class MQTTClient
         {
             _mqttClient.Dispose();
         }
+    }
+
+    internal async Task<bool> TryPublishAsync(string topic, string payload, CancellationToken cancellationToken)
+    {
+        if (_isClosed || !_mqttClient.IsConnected)
+            return false;
+
+        var message = new MqttApplicationMessageBuilder()
+                .WithTopic(topic)
+                .WithPayload(payload)
+                .Build();
+
+        await _mqttClient.InternalClient.PublishAsync(message, cancellationToken);
+        return true;
     }
 
     private async Task OnMessageReceivedAsync(MqttApplicationMessageReceivedEventArgs args)
@@ -202,7 +219,8 @@ public class MQTTClient
             TopicTreeNode<List<MQTTMessageCallback>> node = _mqttSubscriptions.TryTreeFind(topic);
             if (node != null)
             {
-                node.Value.Add(callback);
+                if (!node.Value.Contains(callback))
+                    node.Value.Add(callback);
             }
             else
             {
