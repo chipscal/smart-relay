@@ -18,6 +18,7 @@ namespace Clab.Smart.Relay.App
         private bool                    _isConnected;
         private bool                    _isScanning;
         private bool                    _useWideLayout;
+        private bool                    _isEditingProperty;
 
         private DeviceHeaderView _deviceHeader;
         private Label            _refreshStatus;
@@ -150,7 +151,8 @@ namespace Clab.Smart.Relay.App
             _deviceStatus.DeviceStatus = BuildPropertyRows(device?.DeviceUID, snapshot?.Telemetry ?? []);
             var properties = snapshot?.Properties ?? [];
             _propertyList.DeviceProperties = BuildPropertyRows(device?.DeviceUID,
-                    properties.Where(property => !property.Tag.IsControlProperty()));
+                    properties.Where(property => !property.Tag.IsControlProperty() &&
+                            (!(property.Tag.IsPulseFilter() || property.Tag.IsOutputDelay()) || device.CanEditTimingProperty(property.Tag))));
             _ruleList.DeviceRules = new ObservableCollection<DeviceRuleInfo>(BuildRuleRows(properties));
             UpdateRefreshStatus();
         }
@@ -263,7 +265,7 @@ namespace Clab.Smart.Relay.App
             _deviceHeader = new DeviceHeaderView();
             _refreshStatus = new Label { Margin = new Thickness(20, 0, 20, 10), IsVisible = false };
             _deviceStatus = new DeviceStatusView();
-            _propertyList = new PropertyListView();
+            _propertyList = new PropertyListView { OnEditPropertyAsync = EditPropertyAsync };
             _ruleList = new RuleListView();
             _programList = new ProgramListView();
 
@@ -287,6 +289,24 @@ namespace Clab.Smart.Relay.App
                 BuildDesktop();
             else
                 BuildMobile();
+        }
+
+        private async Task EditPropertyAsync(DevicePropertyInfo property)
+        {
+            var device = _device;
+            if (_isEditingProperty || !_isVisible || device == null || device != FindCurrentDevice() ||
+                    device.DeviceUID != property.DeviceUID || !device.CanEditTimingProperty(property.DeviceProperty.Tag))
+                return;
+
+            _isEditingProperty = true;
+            try
+            {
+                await Navigation.PushModalAsync(new SetPropertyModal(_appState, device, property.DeviceProperty.Tag));
+            }
+            finally
+            {
+                _isEditingProperty = false;
+            }
         }
 
         private void BuildMobile()

@@ -191,20 +191,18 @@ public class MQTTClient
 
         foreach (var callback in callbacks)
         {
-            _ = Task.Run(async () =>
-            {
-                if (_isClosed)
-                    return;
+            if (_isClosed)
+                return;
 
-                try
-                {
-                    await callback(message.Topic, message.PayloadSegment);
-                }
-                catch (Exception exception)
-                {
-                    Debug.WriteLine($"MQTT message callback failed with {exception.GetType().Name}.");
-                }
-            });
+            // Apply property updates in broker delivery order.
+            try
+            {
+                await callback(message.Topic, message.PayloadSegment);
+            }
+            catch (Exception exception)
+            {
+                Debug.WriteLine($"MQTT message callback failed with {exception.GetType().Name}.");
+            }
         }
     }
 

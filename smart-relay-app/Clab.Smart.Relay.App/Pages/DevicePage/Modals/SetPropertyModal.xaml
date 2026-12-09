@@ -1,69 +1,33 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
-             x:Class="Clab.Smart.Relay.App.SetPropertyModal"
              xmlns:app="clr-namespace:Clab.Smart.Relay.App"
-             xmlns:common="clr-namespace:Clab.Smart.Relay.App.Common">
+             x:Class="Clab.Smart.Relay.App.SetPropertyModal">
+    <ScrollView>
+        <Grid ColumnDefinitions="*,2*,*" Padding="20">
+            <VerticalStackLayout Spacing="10"
+                                 Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}"
+                                 Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}">
+                <app:DeviceHeaderView Title="{Binding DeviceUID}" Model="{Binding ModelName}" />
+                <Label Text="{Binding PropertyName}" Style="{StaticResource Headline}"
+                       SemanticProperties.HeadingLevel="Level2" />
 
-    <ContentPage.Resources>
-        <ResourceDictionary>
-            <common:EnumToStringConverter x:Key="EnumToStringConverter" />
-        </ResourceDictionary>
-    </ContentPage.Resources>
+                <Label x:Name="PrimaryLabel" />
+                <Entry x:Name="PrimaryEntry" Keyboard="Numeric"
+                       SemanticProperties.Description="{Binding Source={Reference PrimaryLabel}, Path=Text}" />
 
-    <ScrollView x:Name="PageRoot">
-        <Grid ColumnDefinitions="*,2*,*" RowDefinitions="*,*,*"> 
-            <VerticalStackLayout Grid.Row="1"
-                Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}">
-                <app:DeviceHeaderView 
-                    Title="{Binding DeviceUID}" Model="SMART R1"/>
-                <Label 
-                    Text="Property:" 
-                    FontSize="18"
-                    Margin="15,0,10,0"
-                    HorizontalOptions="Start" 
-                    VerticalOptions="Center" />
-                
-                <Label 
-                    Text="{Binding Name}"
-                    Margin="10"
-                    HorizontalOptions="Center" 
-                    VerticalOptions="Center"
-                    FontAttributes="Bold"
-                    Style="{StaticResource Headline}"
-                    SemanticProperties.HeadingLevel="Level2" />
+                <VerticalStackLayout x:Name="StopDelayFields" Spacing="10">
+                    <Label Text="Stop delay (s)" />
+                    <Entry x:Name="StopDelayEntry" Keyboard="Numeric"
+                           SemanticProperties.Description="Stop delay in seconds" />
+                </VerticalStackLayout>
 
-                <Entry 
-                    Text="{Binding Value}"
-                    Placeholder="{Binding PlaceHolder}"
-                    Keyboard="Numeric"
-                    FontSize="18" 
-                    Margin="10,20,10,10"/>
-
-                <Grid 
-                    RowDefinitions="*,*" ColumnDefinitions="*,0.5*,*">
-                    <Button Grid.Column="{OnIdiom Phone=0, Tablet=0, Desktop=0}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
-                        Grid.Row="{OnIdiom Phone=0, Tablet=0, Desktop=0}"
-                        x:Name="CancelBtn"
-                        Text="Cancel"
-                        Margin="10"
-                        SemanticProperties.Hint="Cancel the operation"
-                        Clicked="OnCancelClicked"
-                        HorizontalOptions="Fill" />
-
-                    <Button Grid.Column="{OnIdiom Phone=0, Tablet=3, Desktop=3}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
-                        Grid.Row="{OnIdiom Phone=1, Tablet=0, Desktop=0}"
-                        x:Name="SaveBtn"
-                        Text="Save" 
-                        Margin="10"
-                        SemanticProperties.Hint="Cancel the operation"
-                        Clicked="OnSaveClicked"
-                        HorizontalOptions="Fill" />
+                <Label x:Name="StatusLabel" IsVisible="False" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                    <Button x:Name="CancelBtn" Text="Cancel" Clicked="OnCancelClicked" />
+                    <Button x:Name="SaveBtn" Grid.Column="1" Text="Save" Clicked="OnSaveClicked" />
                 </Grid>
-
             </VerticalStackLayout>
-
-            
         </Grid>
     </ScrollView>
 </ContentPage>
