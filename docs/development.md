@@ -60,6 +60,8 @@ To run it, select **Windows Machine** or the relevant Android device or emulator
 
 To verify that the client uses the advertised port, set `MAIN_MQTT_BROKER_LISTEN_PORT` to a non-default port in the main device's build and keep the client build at its default. Compare the client's `Discovered MQTT broker` log with the endpoint shown in the app's scan results.
 
+To verify the telemetry format, capture a periodic message on `/dev/{uid}/telem`. After the control-loop rate limit allows another output-change report, change an output on the bench and capture the message logged as `Sending telemetry after an output change`. Base64-decode both payloads and compare the timestamp, I/O fields, and NUL-terminated model name using the [telemetry layout](protocol.md#telemetry-payload). Confirm that the app shows the new output state. When a second board is available, check that it can evaluate a rule against either frame.
+
 If the app sees the broker but lists no devices, check the device's MQTT connection and telemetry log. If it sees no brokers, check the DIP switch role, IPv4 broadcast reachability, and UDP port agreement. See the [device protocol](protocol.md) for what the app expects on the network.
 
 ## Firmware component tests

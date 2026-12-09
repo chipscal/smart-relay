@@ -34,9 +34,9 @@ The `query` command appends the UTF-8 property alias after the timestamp. A succ
 
 Sources for dispatch and payload handling are [firmware `control.cpp`](../smart-relay-esp32/main/src/control.cpp), [app `Device.cs`](../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs), and [app aliases in `DeviceTags.cs`](../smart-relay-app/Clab.Smart.Relay.App/Library/DeviceTags.cs).
 
-## Periodic telemetry payload
+## Telemetry payload
 
-The periodic publisher in `app_main` sends the following fields in order before Base64 encoding. Multibyte numbers are little-endian.
+Periodic telemetry and output-change telemetry use the same frame on `/dev/{uid}/telem`. The firmware writes the following fields in order before Base64 encoding. Multibyte numbers are little-endian.
 
 | Position | Field |
 | --- | --- |
@@ -48,9 +48,11 @@ The periodic publisher in `app_main` sends the following fields in order before 
 | From byte 24 | `uint16` readings in channel order, grouped by current (µA), voltage (mV), pulse count, and temperature (hundredths of a kelvin). Group lengths come from the header counts. |
 | After the readings | Model name bytes, including the terminating NUL. |
 
-Two current mismatches matter when checking this format. The app reads the packed software revision byte as a single number and assigns the latch count to its `RelayOutputCount` model field. The firmware control task also publishes an I/O-only report on the same topic when outputs change. That path omits the timestamp and model fields expected by the app decoder.
+`MAIN_LOOP_INTERVAL_MILLIS` controls periodic publishing. The control task can also publish after a change to the latch or relay outputs, using `CONTROL_SEND_STATUS_MAX_EVERY_LOOPS` as a rate limit. Both paths include a fresh timestamp, I/O report, and model name.
 
-The payload layout comes from [the periodic publisher](../smart-relay-esp32/main/src/main.cpp), [the I/O report writer](../smart-relay-esp32/components/iot_services/src/io_service.cpp), and [the app decoder](../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs).
+The app currently reads the packed software revision byte as a single number and assigns the latch count to its `RelayOutputCount` model field.
+
+The payload layout comes from [the shared publisher](../smart-relay-esp32/main/src/comm.cpp), [the I/O report writer](../smart-relay-esp32/components/iot_services/src/io_service.cpp), and [the app decoder](../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs).
 
 ## Writable properties
 

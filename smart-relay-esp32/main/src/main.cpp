@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 
 #include "esp_check.h"
 #include "esp_log.h"
@@ -9,7 +10,6 @@
 
 #include "iot_services/iot_services.h"
 #include "iot_services/io_service.h"
-#include "iot_services/rtc_service.h"
 
 #include "plugin/startup.h"
 #include "plugin/comm.h"
@@ -21,7 +21,6 @@
 #include "nvs_flash.h"
 #include "ble/gatt_svr.h"
 #include "esp_ota_ops.h"
-#include "mbedtls/base64.h"
 
 
 const char *MAIN_APP_TAG    = "MAIN";
@@ -147,55 +146,14 @@ extern "C" void app_main(void)
     vTaskDelay(pdMS_TO_TICKS(CONFIG_STARTUP_LED_TIME_ON_MILLIS));
     ESP_ERROR_CHECK(clab::iot_services::io_led_cmd(0, false));
 
-    char topic_buffer[64];
-    sprintf(topic_buffer, "/dev/%s/telem", clab::plugins::comm_get_device_uid());
-    
-    uint8_t telem_buffer[clab::iot_services::alligned_big_enough(clab::iot_services::io_buffer_report_size + sizeof(MODEL_NAME))];
-    
-    size_t  encoded_size;
-    uint8_t encoded_buffer[clab::iot_services::alligned_big_enough((clab::iot_services::io_buffer_report_size + sizeof(MODEL_NAME)) * 2)];
-
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(CONFIG_MAIN_LOOP_INTERVAL_MILLIS));
-        
-        // ------------------------- Start Telemetry publish
-        esp_err_t result = clab::iot_services::io_buffer_report(telem_buffer + sizeof(uint32_t), 
-                sizeof(telem_buffer) - sizeof(uint32_t), true);
-        if (result == ESP_OK) {
-            
-            // Set timestamp
-            auto ts = clab::iot_services::rtc_get_utc();
-            if (!clab::iot_services::is_little_endian())
-                ts = clab::iot_services::swap_uint32(ts);
 
-            memcpy(telem_buffer, &ts, sizeof(uint32_t));
-            
-            // Append model name
-            strcpy((char *)(telem_buffer + sizeof(uint32_t) + clab::iot_services::io_buffer_report_size), MODEL_NAME);
-
-            if (mbedtls_base64_encode((unsigned char *)encoded_buffer, sizeof(encoded_buffer), 
-                    &encoded_size, telem_buffer, clab::iot_services::io_buffer_report_size  + sizeof(uint32_t) + sizeof(MODEL_NAME)) < 0) {
-                ESP_LOGE(MAIN_APP_TAG, "Unable to byte64 encode telemetry, too big!");
-                return;
-            }
-            if (encoded_size == 256) {
-                ESP_LOGE(MAIN_APP_TAG, "Unable to null terminate encoded telemetry, too big!");
-                return;
-            }
-            encoded_buffer[encoded_size] = '\0';
-
-            result = clab::plugins::comm_pub_message(topic_buffer, encoded_buffer, encoded_size);
-            if (result != ESP_OK) {
-                ESP_LOGE(MAIN_APP_TAG, "Cannot pub telemetry!");
-            }
-        }
-        else {
-            ESP_LOGE(MAIN_APP_TAG, "Report generation failed!");
+        esp_err_t result = clab::plugins::comm_pub_telemetry();
+        if (result != ESP_OK) {
+            ESP_LOGE(MAIN_APP_TAG, "Cannot publish periodic telemetry: %s", esp_err_to_name(result));
         }
 
-        
-
-        // ------------------------- End Telemetry publish
         if (main_app_time_refresh % CONFIG_MAIN_REFRESH_TIME_EVERY_LOOPS == 0) {
             clab::plugins::comm_refresh_rtc();
         }
