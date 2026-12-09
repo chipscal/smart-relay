@@ -1,0 +1,69 @@
+name: Task
+description: A bug, enhancement, cleanup or maintenance task, written so that a person or an AI agent can work on it alone.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write in English. Use placeholders for credentials and device-specific values.
+        Set the labels after creating the issue: one `type/`, one `priority/`, one or more `area/`; add `agent-ready` only when nothing is left to decide.
+        Workflow and label meanings: `docs/issues.md`.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What is wrong or what is wanted, in two or three sentences, and how it was found (verified by reading the code, reproduced, reported by customers, requested by the owner).
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where
+      description: Identify the repository files and symbols involved. An example file is `smart-relay-esp32/main/src/comm.cpp`.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Current behaviour, why it is wrong or what is missing, consequences, how to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: A checklist that tells when the task is done.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: Suggested approach
+      description: How to solve it, if known. The agent may propose a different approach in the pull request.
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      description: Provide the expected result and the exact steps or commands for the owner to run.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: "Issues that must be closed before this one can start: a list with one `- Blocked by #<number>` per blocker, or `None`."
+      value: None
+    validations:
+      required: true
+  - type: textarea
+    id: related
+    attributes:
+      label: Related
+      description: Related issues, pull requests or documents that do not block this one.
+  - type: textarea
+    id: questions
+    attributes:
+      label: Open questions
+      description: Decisions still needed from the owner. An issue with open questions is not `agent-ready`.
