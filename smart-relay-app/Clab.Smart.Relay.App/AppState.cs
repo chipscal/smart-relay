@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 
@@ -25,10 +26,11 @@ namespace Clab.Smart.Relay.App
         private MQTTClient          _mqttClient;
         private BrokerInfo          _broker;
         private MqttConnectionState _connectionState;
+        private long                _connectedAt;
 
         public IReadOnlyDictionary<string, Device> KnownDevices => _knownDevices;
 
-        public event EventHandler OnNewDeviceFound;
+        public event EventHandler DevicesChanged;
         public event EventHandler MqttConnectionChanged;
 
         public (BrokerInfo Broker, MqttConnectionState State) MqttConnection
@@ -38,6 +40,19 @@ namespace Clab.Smart.Relay.App
                 lock (_sessionLock)
                     return (_broker, _connectionState);
             }
+        }
+
+        internal (BrokerInfo Broker, MqttConnectionState State, long ConnectedAt, Device[] Devices) GetDeviceListSnapshot()
+        {
+            lock (_sessionLock)
+                return (_broker, _connectionState, _connectedAt, _knownDevices.Values.ToArray());
+        }
+
+        internal bool CanOpenDevice(Device device)
+        {
+            lock (_sessionLock)
+                return _connectionState == MqttConnectionState.CONNECTED &&
+                        _knownDevices.TryGetValue(device.DeviceUID, out var currentDevice) && currentDevice == device;
         }
 
         public async Task<bool> MqttConnectAsync(BrokerInfo broker, string username, string password)
@@ -122,6 +137,10 @@ namespace Clab.Smart.Relay.App
                 _mqttClient = null;
                 _broker = broker;
                 _connectionState = state;
+                _connectedAt = 0;
+                foreach (var device in _knownDevices.Values)
+                    device.OnTelemetryUpdate -= OnDeviceUpdated;
+
                 _knownDevices.Clear();
             }
 
@@ -147,6 +166,7 @@ namespace Clab.Smart.Relay.App
                     return;
 
                 _connectionState = state;
+                _connectedAt = state == MqttConnectionState.CONNECTED ? Stopwatch.GetTimestamp() : 0;
             }
 
             MqttConnectionChanged?.Invoke(this, EventArgs.Empty);
@@ -169,16 +189,22 @@ namespace Clab.Smart.Relay.App
                 if (string.Format(Device.TelemTopicFormat, deviceUID) == topic)
                     device.RefreshFromTelemetry(payload);
 
+                device.OnTelemetryUpdate += OnDeviceUpdated;
                 _knownDevices[deviceUID] = device;
             }
 
             await device.EnableSelfRefresh();
+            OnDeviceUpdated(device, EventArgs.Empty);
+        }
 
+        private void OnDeviceUpdated(object sender, EventArgs e)
+        {
+            var device = (Device)sender;
             lock (_sessionLock)
-                if (_mqttClient != client)
+                if (!_knownDevices.TryGetValue(device.DeviceUID, out var currentDevice) || currentDevice != device)
                     return;
 
-            OnNewDeviceFound?.Invoke(this, EventArgs.Empty);
+            DevicesChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 }

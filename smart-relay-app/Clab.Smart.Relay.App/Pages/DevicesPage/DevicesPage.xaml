@@ -8,7 +8,7 @@
             Padding="30,30">
 
             <Label Grid.Row="0" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
-                Text="Founded devices:"
+                Text="Devices"
                 Style="{StaticResource Headline}"
                 SemanticProperties.HeadingLevel="Level2" />
 
@@ -18,6 +18,8 @@
             <CollectionView Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3"
                     ItemsSource="{Binding Items}" 
                     SelectionMode="Single" 
+                    SelectionChanged="OnDeviceSelectionChanged"
+                    EmptyView="No devices found."
                     x:Name="DeviceCollectionView"
                     Margin="10">
                 <CollectionView.ItemsLayout>
@@ -27,7 +29,7 @@
                     <DataTemplate>
                         <Grid>
                             <Border Padding="25" Margin="5" >
-                                <HorizontalStackLayout HorizontalOptions="Fill">
+                                <Grid ColumnDefinitions="Auto,*">
                                     <Grid>
                                         <!-- <Image
                                             Source="dotnet_bot.png"
@@ -54,26 +56,19 @@
 
                                         <Ellipse WidthRequest="15"
                                             HeightRequest="15"
-                                            Stroke="{Binding IsActive}"
+                                            Stroke="{Binding StatusColor}"
                                             StrokeThickness="4"
-                                            Fill="{Binding IsActive}"
+                                            Fill="{Binding StatusColor}"
                                             HorizontalOptions="Start"
                                             Margin ="5"
                                             VerticalOptions="End" />
                                     </Grid>
-                                    <Grid RowDefinitions="2*,Auto" ColumnDefinitions="*,Auto">
-                                        <Label Grid.Row="0" Grid.Column="0" Text="{Binding Name}" 
-                                            FontSize="24"
-                                            HorizontalOptions="Start" 
-                                            VerticalOptions="Center" />
-
-                                        <Label Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="1" Text="{Binding ModelName}" 
-                                            FontSize="18"
-                                            HorizontalOptions="Start" 
-                                            VerticalOptions="Center" />
-                                        
-                                    </Grid>
-                                </HorizontalStackLayout>
+                                    <VerticalStackLayout Grid.Column="1" VerticalOptions="Center" Spacing="2">
+                                        <Label Text="{Binding Name}" FontSize="24" />
+                                        <Label Text="{Binding ModelName}" FontSize="18" />
+                                        <Label Text="{Binding Status}" FontSize="14" />
+                                    </VerticalStackLayout>
+                                </Grid>
                             </Border>
                         </Grid>
                     </DataTemplate>
@@ -85,6 +80,7 @@
                                  Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}"
                                  Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}">
                 <Button x:Name="ConnectBtn" Text="Connect"
+                        IsEnabled="False"
                         SemanticProperties.Hint="Connects to selected Device"
                         Clicked="OnConnectClicked" HorizontalOptions="Fill" />
                 <Button x:Name="ChangeBrokerBtn" Text="Change broker"

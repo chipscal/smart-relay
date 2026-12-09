@@ -1,18 +1,52 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
 
 namespace Clab.Smart.Relay.App
 {
     public partial class DevicesPage : ContentPage
     {
-        public class DeviceInfo
+        public class DeviceInfo(Device device) : INotifyPropertyChanged
         {
-            public string Name          { get; set; }
-            public string ModelName     { get; set; }
-            public string ModelInitials { get; set; }
-            public Color  IsActive      { get; set; }
+            internal Device Device { get; } = device;
+
+            public string Name          => Device.DeviceUID;
+            public string ModelName     { get; private set; }
+            public string ModelInitials { get; private set; }
+            public string Status       { get; private set; }
+            public Color  StatusColor  { get; private set; } = Colors.Gray;
+
+            public event PropertyChangedEventHandler PropertyChanged;
+
+            internal void Refresh(string status, bool active)
+            {
+                var modelName = Device.ModelName;
+                if (ModelName != modelName)
+                {
+                    ModelName = modelName;
+                    ModelInitials = Utils.GetInitials(modelName);
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ModelName)));
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ModelInitials)));
+                }
+
+                if (Status != status)
+                {
+                    Status = status;
+                    StatusColor = active ? Colors.Green : Colors.Gray;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Status)));
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusColor)));
+                }
+            }
         }
 
-        private readonly AppState _appState;
+        // Allow two default 60-second telemetry intervals and a margin for delivery.
+        private static readonly TimeSpan TelemetryFreshness = TimeSpan.FromSeconds(150);
+
+        private readonly AppState         _appState;
+        private readonly IDispatcherTimer _availabilityTimer;
+
+        private bool _isVisible;
+        private bool _isOpening;
         private bool _isDisconnecting;
 
         public ObservableCollection<DeviceInfo> Items { get; } = new();
@@ -21,20 +55,28 @@ namespace Clab.Smart.Relay.App
         {
             InitializeComponent();
             _appState = appState;
+            _availabilityTimer = Dispatcher.CreateTimer();
+            _availabilityTimer.Interval = TimeSpan.FromSeconds(5);
+            _availabilityTimer.Tick += (_, _) => RefreshDevices();
+
             BindingContext = this;
         }
 
         protected override void OnAppearing()
         {
             base.OnAppearing();
-            _appState.OnNewDeviceFound += OnDevicesChanged;
+            _isVisible = true;
+            _appState.DevicesChanged += OnDevicesChanged;
             _appState.MqttConnectionChanged += OnDevicesChanged;
             RefreshDevices();
+            _availabilityTimer.Start();
         }
 
         protected override void OnDisappearing()
         {
-            _appState.OnNewDeviceFound -= OnDevicesChanged;
+            _isVisible = false;
+            _availabilityTimer.Stop();
+            _appState.DevicesChanged -= OnDevicesChanged;
             _appState.MqttConnectionChanged -= OnDevicesChanged;
             base.OnDisappearing();
         }
@@ -46,7 +88,10 @@ namespace Clab.Smart.Relay.App
 
         private void RefreshDevices()
         {
-            var (broker, state) = _appState.MqttConnection;
+            if (!_isVisible)
+                return;
+
+            var (broker, state, connectedAt, devices) = _appState.GetDeviceListSnapshot();
             var connected = state == MqttConnectionState.CONNECTED;
             BrokerStatus.Text = state switch
             {
@@ -54,42 +99,90 @@ namespace Clab.Smart.Relay.App
                 MqttConnectionState.RECONNECTING => $"Reconnecting to {broker.Name} ({broker.Host}:{broker.Port})…",
                 _                                => "No broker connected"
             };
-            ConnectBtn.IsEnabled = connected && !_isDisconnecting;
-
-            var selectedUID = (DeviceCollectionView.SelectedItem as DeviceInfo)?.Name;
-            Items.Clear();
-            foreach (var device in _appState.KnownDevices)
+            var currentDevices = devices.ToHashSet();
+            for (int k = Items.Count - 1; k >= 0; k--)
             {
-                Items.Add(new DeviceInfo
-                {
-                    Name          = device.Key,
-                    IsActive      = connected ? Colors.Green : Colors.Gray,
-                    ModelName     = device.Value.ModelName,
-                    ModelInitials = Utils.GetInitials(device.Value.ModelName)
-                });
+                if (currentDevices.Contains(Items[k].Device))
+                    continue;
+
+                if (ReferenceEquals(DeviceCollectionView.SelectedItem, Items[k]))
+                    DeviceCollectionView.SelectedItem = null;
+
+                Items.RemoveAt(k);
             }
 
-            if (selectedUID != null)
-                DeviceCollectionView.SelectedItem = Items.FirstOrDefault(device => device.Name == selectedUID);
+            var rows = Items.ToDictionary(row => row.Device);
+            var now = Stopwatch.GetTimestamp();
+            foreach (var device in devices)
+            {
+                var lastTelemetry = device.LastTelemetryTimestamp;
+                var hasCurrentTelemetry = connected && lastTelemetry != 0 && lastTelemetry >= connectedAt;
+                var active = hasCurrentTelemetry && Stopwatch.GetElapsedTime(lastTelemetry, now) < TelemetryFreshness;
+                var status = (connected, hasCurrentTelemetry, active) switch
+                {
+                    (false, _, _)  => "Waiting for connection",
+                    (_, false, _)  => "Waiting for telemetry",
+                    (_, _, false)  => "No recent telemetry",
+                    _              => "Active"
+                };
+
+                if (rows.TryGetValue(device, out var row))
+                    row.Refresh(status, active);
+                else
+                {
+                    row = new DeviceInfo(device);
+                    row.Refresh(status, active);
+                    Items.Add(row);
+                }
+            }
+
+            UpdateSelection();
+        }
+
+        private void OnDeviceSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isVisible)
+                UpdateSelection();
+        }
+
+        private bool CanOpenSelection(DeviceInfo row)
+        {
+            return _isVisible && !_isOpening && !_isDisconnecting && row != null &&
+                    Items.Contains(row) && _appState.CanOpenDevice(row.Device);
+        }
+
+        private void UpdateSelection()
+        {
+            ConnectBtn.IsEnabled = CanOpenSelection(DeviceCollectionView.SelectedItem as DeviceInfo);
+            ChangeBrokerBtn.IsEnabled = !_isOpening && !_isDisconnecting;
         }
 
         private async void OnConnectClicked(object sender, EventArgs e)
         {
-            if (_isDisconnecting || _appState.MqttConnection.State != MqttConnectionState.CONNECTED ||
-                    DeviceCollectionView.SelectedItem is not DeviceInfo device || !_appState.KnownDevices.ContainsKey(device.Name))
+            var row = DeviceCollectionView.SelectedItem as DeviceInfo;
+            if (!CanOpenSelection(row))
                 return;
 
-            await Shell.Current.GoToAsync($"//DevicePage?deviceUID={device.Name}");
+            _isOpening = true;
+            UpdateSelection();
+            try
+            {
+                await Shell.Current.GoToAsync($"//DevicePage?deviceUID={row.Name}");
+            }
+            finally
+            {
+                _isOpening = false;
+                UpdateSelection();
+            }
         }
 
         private async void OnChangeBrokerClicked(object sender, EventArgs e)
         {
-            if (_isDisconnecting)
+            if (_isOpening || _isDisconnecting)
                 return;
 
             _isDisconnecting = true;
-            ChangeBrokerBtn.IsEnabled = false;
-            ConnectBtn.IsEnabled = false;
+            UpdateSelection();
             try
             {
                 await _appState.MqttDisconnectAsync();
@@ -99,7 +192,7 @@ namespace Clab.Smart.Relay.App
             finally
             {
                 _isDisconnecting = false;
-                ChangeBrokerBtn.IsEnabled = true;
+                UpdateSelection();
                 RefreshDevices();
             }
         }
