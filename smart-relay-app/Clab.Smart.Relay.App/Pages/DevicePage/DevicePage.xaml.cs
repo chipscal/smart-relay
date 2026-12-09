@@ -1,297 +1,339 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Text;
-using System.Threading.Tasks;
 using Clab.Smart.Relay.App.Common;
-using Microsoft.Maui.Controls;
 
-namespace Clab.Smart.Relay.App;
-
-
-[QueryProperty(nameof(DeviceUID), "deviceUID")]
-public partial class DevicePage : ContentPage
+namespace Clab.Smart.Relay.App
 {
-
-    private string _deviceUID;
-    private Device _device;
-
-    public string DeviceUID 
+    [QueryProperty(nameof(DeviceUID), "deviceUID")]
+    public partial class DevicePage : ContentPage
     {
-        get => _deviceUID; 
-        set
+        private readonly AppState _appState;
+
+        private string                  _deviceUID;
+        private Device                  _device;
+        private CancellationTokenSource _deviceWork;
+        private EventHandler            _deviceChangedHandler;
+        private bool                    _isVisible;
+        private bool                    _isConnected;
+        private bool                    _isScanning;
+        private bool                    _useWideLayout;
+
+        private DeviceHeaderView _deviceHeader;
+        private Label            _refreshStatus;
+        private DeviceStatusView _deviceStatus;
+        private PropertyListView _propertyList;
+        private RuleListView     _ruleList;
+        private ProgramListView  _programList;
+
+        public string DeviceUID
         {
-            _deviceUID = value;
+            get => _deviceUID;
+            set => MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _deviceUID = value;
+                BindDevice();
+            });
+        }
+
+        public DevicePage(AppState appState)
+        {
+            _appState = appState;
+            InitializeComponent();
+            _useWideLayout = DeviceInfo.Current.Idiom != DeviceIdiom.Phone && Width >= 600;
+            PrepareAndBuild();
+            BindingContext = this;
+        }
+
+        protected override void OnAppearing()
+        {
+            base.OnAppearing();
+            _isVisible = true;
+            _appState.DevicesChanged += OnSessionChanged;
+            _appState.MqttConnectionChanged += OnSessionChanged;
+            BindDevice();
+        }
+
+        protected override void OnDisappearing()
+        {
+            _isVisible = false;
+            _appState.DevicesChanged -= OnSessionChanged;
+            _appState.MqttConnectionChanged -= OnSessionChanged;
+            StopDeviceWork();
+            base.OnDisappearing();
+        }
+
+        private void OnSessionChanged(object sender, EventArgs e)
+        {
             MainThread.BeginInvokeOnMainThread(BindDevice);
         }
-    }
 
-    private DeviceHeaderView DeviceHeader;
-    private DeviceStatusView DeviceStatus;
-    private PropertyListView PropertyList;
-    private RuleListView     RuleList;
-    private ProgramListView  ProgramList;
-
-	private AppState		AppState { get; }
-
-    private double? _lastWidth = null;
-
-    public DevicePage(AppState appState)
-    {
-        InitializeComponent();
-
-        AppState = appState;
-
-        PrepareAndBuild();
-
-        BindingContext = this;
-    }
-
-    protected override void OnAppearing()
-    {
-        base.OnAppearing();
-        BindDevice();
-    }
-
-    private Device FindCurrentDevice()
-    {
-        return DeviceUID != null && AppState.KnownDevices.TryGetValue(DeviceUID, out var device) ? device : null;
-    }
-
-    private void BindDevice()
-    {
-        var device = FindCurrentDevice();
-        if (_device == device)
-            return;
-
-        if (_device != null)
+        private Device FindCurrentDevice()
         {
-            _device.OnTelemetryUpdate -= BeginRefreshDeviceStatusAndProperties;
-            _device.OnPropertyChanged -= BeginRefreshDeviceStatusAndProperties;
+            return _deviceUID != null && _appState.KnownDevices.TryGetValue(_deviceUID, out var device) ? device : null;
         }
 
-        _device = device;
-        UpdateDeviceStatusAndProperties();
-        if (device == null)
-            return;
-
-        device.OnTelemetryUpdate += BeginRefreshDeviceStatusAndProperties;
-        device.OnPropertyChanged += BeginRefreshDeviceStatusAndProperties;
-        _ = ScanAllPropertiesAsync(device);
-    }
-
-    private void BeginRefreshDeviceStatusAndProperties(object sender, EventArgs e)
-    {
-        MainThread.BeginInvokeOnMainThread(() =>
+        private void BindDevice()
         {
-            if (ReferenceEquals(sender, FindCurrentDevice()))
-                UpdateDeviceStatusAndProperties();
-        });
-    }
+            if (!_isVisible)
+                return;
 
-    private void UpdateDeviceStatusAndProperties()
-    {
-        var device = FindCurrentDevice();
-        DeviceHeader.Title = device?.DeviceUID ?? string.Empty;
-        DeviceHeader.Model = device?.ModelName ?? string.Empty;
-        DeviceHeader.UpdateTelemetryDetails(device?.HardwareRev, device?.SoftwareRev,
-                device?.RelayOutputCount ?? 0, device?.LatchOutputCount ?? 0);
-        DeviceStatus.DeviceStatus.Clear();
-        PropertyList.DeviceProperties.Clear();
-        RuleList.DeviceRules.Clear();
-
-        if (device != null)
-        {
-            foreach (var info in device.Telemetry.Values
-                    .OrderBy(t => t.Tag)
-                    .Select(t => new DevicePropertyInfo { DeviceUID = DeviceUID, DeviceProperty = t }))
+            var device = FindCurrentDevice();
+            var isConnected = device != null && _appState.CanOpenDevice(device);
+            if (_device == device && _isConnected == isConnected)
             {
-                DeviceStatus.DeviceStatus.Add(info);
+                if (device == null)
+                    RenderDevice();
+
+                return;
             }
 
-            foreach (var prop in device.Properties.Values
-                    .Where(p => !p.Tag.IsControlProperty())
-                    .OrderBy(p => p.Tag)
-                    .Select(p => new DevicePropertyInfo { DeviceUID = DeviceUID, DeviceProperty = p}))
-            {
-                PropertyList.DeviceProperties.Add(prop);
-            }
+            StopDeviceWork();
+            _device = device;
+            _isConnected = isConnected;
+            _isScanning = isConnected;
 
-            foreach (var prop in device.Properties.Values
-                    .Where(p => p.Tag >= DeviceTags.RULE1 && p.Tag <= DeviceTags.RULE32)
-                    .OrderBy(p => p.Tag)
-                    .Select(p =>
+            if (device != null)
+            {
+                var work = new CancellationTokenSource();
+                _deviceWork = work;
+                var refreshQueued = 0;
+                _deviceChangedHandler = (_, _) =>
+                {
+                    if (Interlocked.Exchange(ref refreshQueued, 1) != 0)
+                        return;
+
+                    MainThread.BeginInvokeOnMainThread(() =>
                     {
+                        Interlocked.Exchange(ref refreshQueued, 0);
+                        if (_isVisible && _deviceWork == work && FindCurrentDevice() == device)
+                            RenderDevice();
+                    });
+                };
+                device.OnTelemetryUpdate += _deviceChangedHandler;
+                device.OnPropertyChanged += _deviceChangedHandler;
 
-                        var deviceRule = new DeviceRule();
-                        deviceRule.ParseFrom(Encoding.UTF8.GetString(Convert.FromBase64String(p.Value)));
-
-                        return new DeviceRuleInfo
-                        {
-                            Index = p.Tag - DeviceTags.RULE1 + 1,
-                            Action = deviceRule.Action.ToString(),
-                            UnaryRules = deviceRule.Rules.Select(r => r.Serialize())
-                        };
-                    }))
-            {
-                RuleList.DeviceRules.Add(prop);
+                if (isConnected)
+                    _ = ScanAllPropertiesAsync(device, work);
             }
 
-        }
-    }
-
-    private async Task ScanAllPropertiesAsync(Device device)
-    {
-        foreach (var prop in device.Properties.Values)
-        {
-            if (device != FindCurrentDevice())
-                return;
-
-            await prop.QueryAsync();
+            RenderDevice();
         }
 
-        for (int k = 0; k < 32; k++)
+        private void StopDeviceWork()
         {
-            if (device != FindCurrentDevice())
-                return;
-
-            var tag = DeviceTags.PROG1 + k;
-            if (!device.Properties.ContainsKey(tag))
-                await device.TryQueryProperty(tag);
-
-            if (device != FindCurrentDevice())
-                return;
-
-            tag = DeviceTags.RULE1 + k;
-            if (!device.Properties.ContainsKey(tag))
-                await device.TryQueryProperty(tag);
-        }
-    }
-
-    
-
-    
-
-    private void OnPageSizeChanged(object sender, EventArgs e)
-    {
-
-        MainThread.BeginInvokeOnMainThread(() =>
-        {
-            if (_lastWidth == null || 
-            (_lastWidth >= 600 && Width < 600) ||
-            (_lastWidth < 600 && Width >= 600))
+            if (_device != null)
             {
-                _lastWidth = Width;
-
-                PrepareAndBuild();
-
-                UpdateDeviceStatusAndProperties(); 
-
+                _device.OnTelemetryUpdate -= _deviceChangedHandler;
+                _device.OnPropertyChanged -= _deviceChangedHandler;
             }
 
-        });
-    }
+            var work = _deviceWork;
+            _deviceWork = null;
+            _deviceChangedHandler = null;
+            _device = null;
+            _isConnected = false;
+            _isScanning = false;
+            work?.Cancel();
+            work?.Dispose();
+        }
 
-    private void PrepareAndBuild()
-    {
-        DeviceHeader = new DeviceHeaderView();
-        DeviceStatus = new DeviceStatusView();
-        PropertyList = new PropertyListView();
-        
-        RuleList = new RuleListView();
-        RuleList.OnAddRuleClicked = async () =>
+        private void RenderDevice()
         {
-            await Navigation.PushModalAsync(new SetRuleModal
-            {
-                DeviceUID = DeviceUID,
-                Conditions = new ObservableCollection<DeviceUnaryConditionInfo>()
-            });
-        };
-        
-        ProgramList = new ProgramListView();
-        ProgramList.OnAddProgramClicked = async () =>
+            var device = _device;
+            var snapshot = device?.GetSnapshot();
+            _deviceHeader.Title = device?.DeviceUID ?? string.Empty;
+            _deviceHeader.Model = snapshot?.ModelName ?? string.Empty;
+            _deviceHeader.UpdateTelemetryDetails(snapshot?.HardwareRev, snapshot?.SoftwareRev,
+                    snapshot?.RelayOutputCount ?? 0, snapshot?.LatchOutputCount ?? 0);
+
+            _deviceStatus.DeviceStatus = BuildPropertyRows(device?.DeviceUID, snapshot?.Telemetry ?? []);
+            var properties = snapshot?.Properties ?? [];
+            _propertyList.DeviceProperties = BuildPropertyRows(device?.DeviceUID,
+                    properties.Where(property => !property.Tag.IsControlProperty()));
+            _ruleList.DeviceRules = new ObservableCollection<DeviceRuleInfo>(BuildRuleRows(properties));
+            UpdateRefreshStatus();
+        }
+
+        private static ObservableCollection<DevicePropertyInfo> BuildPropertyRows(string deviceUID,
+                IEnumerable<DevicePropertySnapshot> properties)
         {
-            await Navigation.PushModalAsync(new SetProgramModal
-            {
-                ActiveOutputs = new ObservableCollection<DeviceTags>()
-            });
-        };
+            return new ObservableCollection<DevicePropertyInfo>(properties.OrderBy(property => property.Tag)
+                    .Select(property => new DevicePropertyInfo { DeviceUID = deviceUID, DeviceProperty = property }));
+        }
 
-        if (DeviceInfo.Current.Idiom == DeviceIdiom.Phone)
-            BuildMobile();
-        else if (Width < 600)
-            BuildMobile();
-        else
-            BuildDesktop();
-    }
-
-    private void BuildMobile()
-    {
-        var stack = new VerticalStackLayout();
-
-        stack.Children.Add(DeviceHeader);
-        stack.Children.Add(DeviceStatus);
-        stack.Children.Add(PropertyList);
-        stack.Children.Add(RuleList);
-        stack.Children.Add(ProgramList);
-
-
-        this.Content = new ScrollView { Content = stack };        
-    }
-
-    private void BuildDesktop()
-    {
-        var mainGrid = new Grid
+        private static IEnumerable<DeviceRuleInfo> BuildRuleRows(IEnumerable<DevicePropertySnapshot> properties)
         {
-            RowDefinitions =
+            foreach (var property in properties.Where(property => property.Tag >= DeviceTags.RULE1 &&
+                    property.Tag <= DeviceTags.RULE32).OrderBy(property => property.Tag))
             {
-                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) },
-            },
-            ColumnDefinitions =
-            {
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
-            },
-            Margin = 10,
-            RowSpacing = 10,
-            ColumnSpacing = 10
-        };
+                if (string.IsNullOrWhiteSpace(property.Value))
+                    continue;
 
-
-        PropertyList.Margin = 5;
-
-        var left = new ScrollView
-        {
-            Content = new VerticalStackLayout
-            {
-                Children =
+                var rule = new DeviceRule();
+                try
                 {
-                    DeviceHeader,
-                    DeviceStatus,
-                    PropertyList,
-
-                },
-                Margin = 10
-            }
-        };
-
-        mainGrid.AddWithSpan(left, 0, 0);
-
-        var right = new ScrollView
-        {
-            Content = new VerticalStackLayout
-            {
-                Children =
+                    // The combined rule parser can populate Rules while returning false.
+                    rule.ParseFrom(Encoding.UTF8.GetString(Convert.FromBase64String(property.Value)));
+                }
+                catch (FormatException)
                 {
-                    RuleList,
-                    ProgramList,    
-                },
-                Margin = 10
+                    continue;
+                }
+
+                if (rule.Rules == null || !rule.Rules.Any())
+                    continue;
+
+                yield return new DeviceRuleInfo
+                {
+                    Index      = property.Tag - DeviceTags.RULE1 + 1,
+                    Action     = rule.Action.ToString(),
+                    UnaryRules = rule.Rules.Select(condition => condition.Serialize()).ToArray()
+                };
             }
-        };
+        }
 
-        mainGrid.AddWithSpan(right, 0, 1);
+        private void UpdateRefreshStatus()
+        {
+            _refreshStatus.Text = (_device, _deviceUID, _isConnected, _isScanning) switch
+            {
+                (null, null, _, _) => "Select a device from Devices.",
+                (null, _, _, _)    => "Device unavailable.",
+                (_, _, false, _)   => "Waiting for broker connection.",
+                (_, _, _, true)    => "Loading device properties…",
+                _                  => string.Empty
+            };
+            _refreshStatus.IsVisible = _refreshStatus.Text.Length > 0;
+        }
 
-        this.Content = mainGrid;
+        private async Task ScanAllPropertiesAsync(Device device, CancellationTokenSource work)
+        {
+            var cancellationToken = work.Token;
+            try
+            {
+                var knownTags = device.Properties.Keys.ToHashSet();
+                var tags = new List<DeviceTags>(knownTags);
+                for (int k = 0; k < 32; k++)
+                {
+                    var program = DeviceTags.PROG1 + k;
+                    var rule = DeviceTags.RULE1 + k;
+                    if (!knownTags.Contains(program))
+                        tags.Add(program);
+
+                    if (!knownTags.Contains(rule))
+                        tags.Add(rule);
+                }
+
+                foreach (var tag in tags)
+                {
+                    if (cancellationToken.IsCancellationRequested || !_appState.CanOpenDevice(device))
+                        return;
+
+                    await device.TryQueryProperty(tag, cancellationToken);
+                }
+            }
+            catch (Exception exception)
+            {
+                Debug.WriteLine($"Device property scan failed with {exception.GetType().Name}.");
+            }
+            finally
+            {
+                if (_deviceWork == work)
+                {
+                    _isScanning = false;
+                    UpdateRefreshStatus();
+                }
+            }
+        }
+
+        private void OnPageSizeChanged(object sender, EventArgs e)
+        {
+            var useWideLayout = DeviceInfo.Current.Idiom != DeviceIdiom.Phone && Width >= 600;
+            if (_deviceHeader == null || _useWideLayout == useWideLayout)
+                return;
+
+            _useWideLayout = useWideLayout;
+            PrepareAndBuild();
+            if (_isVisible)
+                RenderDevice();
+        }
+
+        private void PrepareAndBuild()
+        {
+            _deviceHeader = new DeviceHeaderView();
+            _refreshStatus = new Label { Margin = new Thickness(20, 0, 20, 10), IsVisible = false };
+            _deviceStatus = new DeviceStatusView();
+            _propertyList = new PropertyListView();
+            _ruleList = new RuleListView();
+            _programList = new ProgramListView();
+
+            _ruleList.OnAddRuleClicked = async () =>
+            {
+                if (_device != null && _appState.CanOpenDevice(_device))
+                {
+                    await Navigation.PushModalAsync(new SetRuleModal
+                    {
+                        DeviceUID = _device.DeviceUID,
+                        Conditions = new ObservableCollection<DeviceUnaryConditionInfo>()
+                    });
+                }
+            };
+            _programList.OnAddProgramClicked = async () =>
+            {
+                if (_device != null && _appState.CanOpenDevice(_device))
+                    await Navigation.PushModalAsync(new SetProgramModal { ActiveOutputs = new ObservableCollection<DeviceTags>() });
+            };
+
+            if (_useWideLayout)
+                BuildDesktop();
+            else
+                BuildMobile();
+        }
+
+        private void BuildMobile()
+        {
+            Content = new ScrollView
+            {
+                Content = new VerticalStackLayout
+                {
+                    Children = { _deviceHeader, _refreshStatus, _deviceStatus, _propertyList, _ruleList, _programList }
+                }
+            };
+        }
+
+        private void BuildDesktop()
+        {
+            var mainGrid = new Grid
+            {
+                RowDefinitions = { new RowDefinition { Height = GridLength.Star } },
+                ColumnDefinitions =
+                {
+                    new ColumnDefinition { Width = GridLength.Star },
+                    new ColumnDefinition { Width = GridLength.Star }
+                },
+                Margin = 10,
+                RowSpacing = 10,
+                ColumnSpacing = 10
+            };
+
+            _propertyList.Margin = 5;
+            mainGrid.AddWithSpan(new ScrollView
+            {
+                Content = new VerticalStackLayout
+                {
+                    Children = { _deviceHeader, _refreshStatus, _deviceStatus, _propertyList },
+                    Margin = 10
+                }
+            }, 0, 0);
+            mainGrid.AddWithSpan(new ScrollView
+            {
+                Content = new VerticalStackLayout
+                {
+                    Children = { _ruleList, _programList },
+                    Margin = 10
+                }
+            }, 0, 1);
+            Content = mainGrid;
+        }
     }
-
 }
