@@ -264,4 +264,70 @@ public class HumanInteractions
         return null;
     }
 
+    public static string ConvertPropertyFromHuman(DeviceTags tag, IEnumerable<string> values)
+    {
+        if (tag >= DeviceTags.PULSE_FILTER1 && tag <= DeviceTags.PULSE_FILTER32)
+        {
+            if (values != null && values.Count() == 1)
+            {
+                if (UInt16.TryParse(values.First(), out UInt16 uValue))
+                {
+                    var encodedBuffer = BitConverter.GetBytes(uValue);
+
+                    if (!BitConverter.IsLittleEndian)
+                        Array.Reverse(encodedBuffer, 0, sizeof(UInt16));
+
+                    return Convert.ToBase64String(encodedBuffer);
+                }
+            }
+        }
+
+        if (tag >= DeviceTags.RELAY_DELAYS1 && tag <= DeviceTags.RELAY_DELAYS32)
+        {
+            if (values != null && values.Count() == 2)
+            {
+                var encodedBuffer = new byte[2 * sizeof(byte)];
+
+                if (byte.TryParse(values.First(), out byte uStart) && byte.TryParse(values.Last(), out byte uStop))
+                {
+                    encodedBuffer[0] = uStart;
+                    encodedBuffer[1] = uStop;
+
+                    return Convert.ToBase64String(encodedBuffer);
+                }
+            }
+        }
+
+        if (tag >= DeviceTags.LATCH_DELAYS1 && tag <= DeviceTags.LATCH_DELAYS32)
+        {
+            if (values != null && values.Count() == 2)
+            {
+                var encodedBuffer = new byte[2 * sizeof(byte)];
+
+                if (byte.TryParse(values.First(), out byte uStart) && byte.TryParse(values.Last(), out byte uStop))
+                {
+                    encodedBuffer[0] = uStart;
+                    encodedBuffer[1] = uStop;
+
+                    return Convert.ToBase64String(encodedBuffer);
+                }
+            }
+        }
+
+        if (tag == DeviceTags.OVERRIDE)
+        {
+            // var status = new DevicePortStatus();
+            // status.ParseFrom(decodedBuffer);
+
+            // var allActives = status.ActiveLatch.Concat(status.ActiveRelay);
+            
+            // if (allActives.Any())
+            //     return allActives.Select(t => ConvertTagToHuman(t));
+            // else
+            //     return ["none"];
+        }
+
+        return null;
+    }
+
 }
