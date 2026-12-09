@@ -50,8 +50,6 @@ Periodic telemetry and output-change telemetry use the same frame on `/dev/{uid}
 
 `MAIN_LOOP_INTERVAL_MILLIS` controls periodic publishing. The control task can also publish after a change to the latch or relay outputs, using `CONTROL_SEND_STATUS_MAX_EVERY_LOOPS` as a rate limit. Both paths include a fresh timestamp, I/O report, and model name.
 
-The app currently reads the packed software revision byte as a single number and assigns the latch count to its `RelayOutputCount` model field.
-
 The payload layout comes from [the shared publisher](../smart-relay-esp32/main/src/comm.cpp), [the I/O report writer](../smart-relay-esp32/components/iot_services/src/io_service.cpp), and [the app decoder](../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs).
 
 ## Writable properties
