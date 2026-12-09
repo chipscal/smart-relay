@@ -55,7 +55,10 @@ To run it, select **Windows Machine** or the relevant Android device or emulator
 | Scan from the app on the same network | The main device appears with an advertised address and port. |
 | Select the broker and open **Devices** | The device list receives the main device UID after the app sees its MQTT traffic. By default periodic telemetry uses a 60-second interval. |
 | Open the device and inspect its status | The app has an incoming telemetry sample to display. Compare the reported inputs, output state, and revisions with the bench device. |
-| Boot a second ESP32 in client mode | The main device responds to discovery. Using the advertised endpoint remains a pending firmware step. See [startup and control](projects/firmware/README.md#startup-and-control). |
+| Boot a second ESP32 in client mode | The client logs the main device's advertised broker address and port, then connects. Its UID appears in the app after it publishes telemetry. |
+| Boot the client with the main device offline, then bring the main device online | The client retries discovery and connects once it receives a valid reply. |
+
+To verify that the client uses the advertised port, set `MAIN_MQTT_BROKER_LISTEN_PORT` to a non-default port in the main device's build and keep the client build at its default. Compare the client's `Discovered MQTT broker` log with the endpoint shown in the app's scan results.
 
 If the app sees the broker but lists no devices, check the device's MQTT connection and telemetry log. If it sees no brokers, check the DIP switch role, IPv4 broadcast reachability, and UDP port agreement. See the [device protocol](protocol.md) for what the app expects on the network.
 

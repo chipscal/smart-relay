@@ -12,6 +12,7 @@
 #include <string_view>
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <unordered_map>
 
 #include "iot_services/iot_services.h"
@@ -24,6 +25,7 @@
 #include "mqtt_client.h"
 
 #include "lwip/err.h"
+#include "lwip/inet.h"
 #include "lwip/sockets.h"
 #include "lwip/sys.h"
 #include <lwip/netdb.h>
@@ -397,24 +399,64 @@ namespace clab::plugins {
         return ESP_OK;
     }
 
-    constexpr std::size_t constexpr_strlen(std::string_view str) {
-        return str.size();
-    };
+    static constexpr std::string_view discovery_hello { "HELLO!" };
+
+    static bool parse_discovery_reply(std::string_view reply, char *address_buffer, uint32_t *port) {
+        if (reply.find('\0') != std::string_view::npos) {
+            return false;
+        }
+
+        std::array<std::string_view, 4> fields;
+        for (auto &field : fields) {
+            const auto newline = reply.find('\n');
+            if (newline == std::string_view::npos) {
+                return false;
+            }
+
+            field = reply.substr(0, newline);
+            if (!field.empty() && field.back() == '\r') {
+                field.remove_suffix(1);
+            }
+            reply.remove_prefix(newline + 1);
+        }
+
+        const auto &[greeting, device_uid, broker_ip, broker_port] = fields;
+        if (!reply.empty() || greeting != discovery_hello || device_uid.empty() ||
+                broker_ip.empty() || broker_ip.size() >= INET_ADDRSTRLEN) {
+            return false;
+        }
+
+        char ip_text[INET_ADDRSTRLEN] = {};
+        memcpy(ip_text, broker_ip.data(), broker_ip.size());
+
+        // Require dotted decimal as advertised by the responder. lwIP can parse other IPv4 forms.
+        struct in_addr address;
+        char canonical_ip[INET_ADDRSTRLEN];
+        if (inet_pton(AF_INET, ip_text, &address) != 1 ||
+                inet_ntoa_r(address, canonical_ip, sizeof(canonical_ip)) == nullptr ||
+                broker_ip != canonical_ip || address.s_addr == htonl(INADDR_ANY) ||
+                address.s_addr == htonl(INADDR_BROADCAST)) {
+            return false;
+        }
+
+        uint16_t tcp_port = 0;
+        const char *port_end = broker_port.data() + broker_port.size();
+        const auto parsed_port = std::from_chars(broker_port.data(), port_end, tcp_port);
+        if (parsed_port.ec != std::errc{} || parsed_port.ptr != port_end || tcp_port == 0) {
+            return false;
+        }
+
+        memcpy(address_buffer, ip_text, broker_ip.size() + 1);
+        *port = tcp_port;
+        return true;
+    }
 
     esp_err_t comm_discovery_request_server_info(char *address_buffer, size_t address_buffer_size, uint32_t *port) {
-        
-        constexpr const char *  ipv4_proto          { "XXX.XXX.XXX.XXX" };
-        constexpr size_t        ipv4_string_size    { constexpr_strlen(ipv4_proto) + 1};
-        
-        char rx_buffer[128];
-        int addr_family = AF_INET;
-
-        ESP_LOGI(TAG, "Starting discovery...");
-
-        if (address_buffer_size < ipv4_string_size) {
-            ESP_LOGE(TAG, "address_buffer too small!");
+        if (address_buffer == nullptr || address_buffer_size < INET_ADDRSTRLEN || port == nullptr) {
             return ESP_ERR_INVALID_ARG;
         }
+
+        ESP_LOGI(TAG, "Starting discovery...");
 
         uint32_t address, netmask;
         esp_err_t result = clab::iot_services::wifi_get_ip(&address, &netmask);
@@ -438,7 +480,7 @@ namespace clab::plugins {
         dest_addr_ip4.sin_family = AF_INET;
         dest_addr_ip4.sin_port = htons(CONFIG_MAIN_DISCOVERY_SERVICE_PORT);
 
-        int sock = socket(addr_family, SOCK_DGRAM, IPPROTO_IP);
+        int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_IP);
         if (sock < 0) {
             ESP_LOGE(TAG, "Unable to create socket: errno %d", errno);
             return ESP_FAIL;
@@ -463,32 +505,32 @@ namespace clab::plugins {
             return ESP_FAIL;
         }
 
-        int len = sprintf(rx_buffer, "HELLO!");
-
-        int err = sendto(sock, rx_buffer, len, 0, (struct sockaddr *)&dest_addr_ip4, sizeof(dest_addr_ip4));
+        int err = sendto(sock, discovery_hello.data(), discovery_hello.size(), 0,
+                (struct sockaddr *)&dest_addr_ip4, sizeof(dest_addr_ip4));
         if (err < 0) {
             ESP_LOGE(TAG, "Error occurred during sending: errno %d", errno);
             closesocket(sock);
             return ESP_FAIL;
         }
 
-        struct sockaddr_storage source_addr;
-        socklen_t socklen = sizeof(source_addr);
-        len = recvfrom(sock, rx_buffer, sizeof(rx_buffer) - 1, 0, (struct sockaddr *)&source_addr, &socklen);
-        if (len < 0) {
+        char rx_buffer[128];
+        const auto received_size = recvfrom(sock, rx_buffer, sizeof(rx_buffer), 0, nullptr, nullptr);
+        if (received_size < 0) {
             ESP_LOGE(TAG, "recvfrom failed: errno %d", errno);
             closesocket(sock);
             return ESP_FAIL;
         }
-        else {
-            rx_buffer[len] = 0; // Null-terminate whatever we received and treat like a string
-            ESP_LOGI(TAG, "Received:\n %s", rx_buffer);
-            
-            //TODO: complete parse
+        closesocket(sock);
+
+        const auto reply_size = static_cast<size_t>(received_size);
+        if (reply_size >= sizeof(rx_buffer) ||
+                !parse_discovery_reply(std::string_view(rx_buffer, reply_size), address_buffer, port)) {
+            ESP_LOGW(TAG, "Ignoring invalid broker discovery reply");
+            return ESP_ERR_INVALID_RESPONSE;
         }
 
+        ESP_LOGI(TAG, "Discovered MQTT broker %s:%u", address_buffer, static_cast<unsigned int>(*port));
         return ESP_OK;
-
     }
 
 }

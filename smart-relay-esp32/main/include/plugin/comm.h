@@ -45,10 +45,11 @@ namespace clab::plugins {
     esp_err_t comm_discovery_server_start();
 
     /// @brief Get server configuration from the network with a broadcast request.
-    /// @param[out] address_buffer where to store server IP,
-    /// @param[in] address_buffer_size size of the buffer,
-    /// @param[out] port where to store server port.
-    /// @return ESP_OK on success.
+    /// @param[out] address_buffer buffer for the advertised IPv4 address.
+    /// @param[in] address_buffer_size capacity in bytes, at least 16 including the terminator.
+    /// @param[out] port advertised TCP port in host byte order.
+    /// @return ESP_OK on success or ESP_ERR_INVALID_RESPONSE for an unusable reply.
+    /// @note Both outputs are updated only after the entire reply is validated.
     esp_err_t comm_discovery_request_server_info(char *address_buffer, size_t address_buffer_size, uint32_t *port);
 
     /// @brief Get the id of the DEVEUID of Modem.
