@@ -11,7 +11,7 @@ flowchart LR
     Firmware <-->|Load and store configuration| NVS[ESP32 NVS]
 ```
 
-The reference network has one main device selected by its DIP switch. Its ESP32 runs Mosquitto and the discovery responder alongside the same controller firmware used on the other devices. The main device's own MQTT client uses loopback. The other devices broadcast a discovery request on the local network to find the main device. The current firmware receives the discovery response but leaves parsing the advertised endpoint unfinished. See the [firmware startup path](projects/firmware/README.md#startup-and-control).
+The reference network has one main device selected by its DIP switch. Its ESP32 runs Mosquitto and the discovery responder alongside the same controller firmware used on the other devices. The main device's own MQTT client uses loopback. The other devices broadcast a discovery request on the local network, then connect to the broker at the advertised IPv4 address and TCP port. See the [firmware startup path](projects/firmware/README.md#startup-and-control).
 
 ## From startup to device view
 

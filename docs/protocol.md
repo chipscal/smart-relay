@@ -13,7 +13,7 @@ HELLO!
 <broker-tcp-port>
 ```
 
-The main device advertises its own UID and Wi-Fi IPv4 address. The UID is `R1` followed by the station MAC rendered as twelve hexadecimal digits. The default broker port is TCP `1883`. The fixed discovery port in the app must match `CONFIG_MAIN_DISCOVERY_SERVICE_PORT` in firmware. The app extracts the advertised endpoint. The firmware client still needs to decode it.
+The main device advertises its own UID and Wi-Fi IPv4 address. The UID is `R1` followed by the station MAC rendered as twelve hexadecimal digits. The default broker port is TCP `1883`. The fixed discovery port in the app must match `CONFIG_MAIN_DISCOVERY_SERVICE_PORT` in firmware. Before using the advertised endpoint, the firmware client checks for the greeting, a nonempty UID, a dotted-decimal IPv4 address, and a TCP port in the range 1–65535. A missing or invalid reply triggers another discovery attempt.
 
 Source files are [firmware `comm.cpp`](../smart-relay-esp32/main/src/comm.cpp) and [app `DiscoveryServiceClient.cs`](../smart-relay-app/Clab.Smart.Relay.App/Library/DiscoveryServiceClient.cs).
 
