@@ -271,17 +271,16 @@ namespace Clab.Smart.Relay.App
             {
                 if (_device != null && _appState.CanOpenDevice(_device))
                 {
-                    await Navigation.PushModalAsync(new SetRuleModal
+                    await Navigation.PushModalAsync(new SetRuleModal(_appState)
                     {
-                        DeviceUID = _device.DeviceUID,
-                        Conditions = new ObservableCollection<DeviceUnaryConditionInfo>()
+                        DeviceUID = _device.DeviceUID
                     });
                 }
             };
             _programList.OnAddProgramClicked = async () =>
             {
                 if (_device != null && _appState.CanOpenDevice(_device))
-                    await Navigation.PushModalAsync(new SetProgramModal { ActiveOutputs = new ObservableCollection<DeviceTags>() });
+                    await Navigation.PushModalAsync(new SetProgramModal(_appState) { DeviceUID = _device.DeviceUID });
             };
 
             if (_useWideLayout)

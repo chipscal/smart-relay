@@ -1,62 +1,80 @@
-using System.Collections.ObjectModel;
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Threading.Tasks;
-using Clab.Smart.Relay.App.Common;
-using Microsoft.Maui.Controls;
-
-namespace Clab.Smart.Relay.App;
-
-
-public partial class AddOutputModal : ContentPage, INotifyPropertyChanged
+namespace Clab.Smart.Relay.App
 {
-
-    private string _deviceUID;
-    public string DeviceUID
+    public partial class AddOutputModal : ContentPage
     {
-        get => _deviceUID;
-        set
+        private readonly AppState _appState;
+        private readonly TaskCompletionSource<DeviceTags> _completion;
+        private bool _isVisible;
+
+        public string DeviceUID { get; init; }
+
+        public AddOutputModal(AppState appState, TaskCompletionSource<DeviceTags> completion)
         {
-            _deviceUID = value;
-            OnPropertyChanged();
+            _appState = appState;
+            _completion = completion;
+            InitializeComponent();
+        }
+
+        protected override void OnAppearing()
+        {
+            base.OnAppearing();
+            BindingContext = this;
+            _isVisible = true;
+            _appState.DevicesChanged += OnDevicesChanged;
+            _appState.MqttConnectionChanged += OnDevicesChanged;
+            RefreshChannels();
+        }
+
+        protected override void OnDisappearing()
+        {
+            _isVisible = false;
+            _appState.DevicesChanged -= OnDevicesChanged;
+            _appState.MqttConnectionChanged -= OnDevicesChanged;
+            _completion.TrySetCanceled();
+            base.OnDisappearing();
+        }
+
+        private void OnDevicesChanged(object sender, EventArgs e)
+        {
+            MainThread.BeginInvokeOnMainThread(RefreshChannels);
+        }
+
+        private void RefreshChannels()
+        {
+            if (!_isVisible)
+                return;
+
+            var channels = _appState.GetDeviceChannels(DeviceUID);
+            ChannelPicker.UpdateOptions(OutputPicker, channels?.Outputs ?? [], OutputPicker.SelectedItem);
+            OutputPicker.IsEnabled = OutputPicker.Items.Count > 0;
+            ChannelStatus.Text = channels == null ? "Waiting for device telemetry." : "This device reports no outputs.";
+            ChannelStatus.IsVisible = !OutputPicker.IsEnabled;
+            OnOutputChanged(this, EventArgs.Empty);
+        }
+
+        private void OnOutputChanged(object sender, EventArgs e)
+        {
+            if (_isVisible)
+                SaveBtn.IsEnabled = OutputPicker.SelectedItem is DeviceTags;
+        }
+
+        private async void OnCancelClicked(object sender, EventArgs e)
+        {
+            _completion.TrySetCanceled();
+            await Navigation.PopModalAsync();
+        }
+
+        private async void OnSaveClicked(object sender, EventArgs e)
+        {
+            if (OutputPicker.SelectedItem is not DeviceTags output ||
+                    _appState.GetDeviceChannels(DeviceUID)?.Outputs.Contains(output) != true)
+            {
+                RefreshChannels();
+                return;
+            }
+
+            if (_completion.TrySetResult(output))
+                await Navigation.PopModalAsync();
         }
     }
-
-    private DeviceTags _tag;
-    public DeviceTags Tag
-    {
-        get => _tag;
-        set
-        {
-            _tag = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public ObservableCollection<DeviceTags> AllOutputTags { get; } = new ObservableCollection<DeviceTags>(
-            Enum.GetValues<DeviceTags>().Where(t => t.IsOutputProperty()));
-
-    private readonly TaskCompletionSource<DeviceTags> _taskCompletionSource;
-
-
-    public AddOutputModal(TaskCompletionSource<DeviceTags> taskCompletionSource)
-    {
-        InitializeComponent();
-        _taskCompletionSource = taskCompletionSource;
-
-        BindingContext = this;
-    }
-
-    private async void OnCancelClicked(object? sender, EventArgs e)
-    {
-        _taskCompletionSource.TrySetCanceled();
-        await Navigation.PopModalAsync();
-    }
-
-    private async void OnSaveClicked(object? sender, EventArgs e)
-    {
-        _taskCompletionSource.TrySetResult(Tag);
-        await Navigation.PopModalAsync();
-	}
-
 }

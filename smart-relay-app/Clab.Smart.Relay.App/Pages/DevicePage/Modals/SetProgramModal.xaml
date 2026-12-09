@@ -106,6 +106,7 @@
 
                 </Grid>
 
+                <Label x:Name="ChannelStatus" Margin="10,0" IsVisible="False" />
                 <CollectionView x:Name="ActiveOutputsCollection"
                         ItemsSource="{Binding ActiveOutputs}"
                         SelectionMode="Single"
@@ -147,6 +148,7 @@
                         Grid.Row="{OnIdiom Phone=1, Tablet=0, Desktop=0}"
                         x:Name="SaveBtn"
                         Text="Save" 
+                        IsEnabled="False"
                         Margin="10"
                         SemanticProperties.Hint="Cancel the operation"
                         Clicked="OnSaveClicked"
