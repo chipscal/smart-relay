@@ -1,6 +1,6 @@
 # Device management app
 
-[`Clab.Smart.Relay.sln`](../../../smart-relay-app/Clab.Smart.Relay.sln) contains a .NET 9 MAUI app. Windows and Android are the primary development targets and the planned platforms for sideloading. iOS and Mac Catalyst are available for testing. The [project file](../../../smart-relay-app/Clab.Smart.Relay.App/Clab.Smart.Relay.App.csproj) declares Android, iOS, and Mac Catalyst targets and adds Windows when built on Windows. See [development](../../development.md#app) for setup.
+[`Clab.Smart.Relay.sln`](../../../smart-relay-app/Clab.Smart.Relay.sln) contains a .NET 10 MAUI app. Windows and Android are the primary development targets and the planned platforms for sideloading. iOS and Mac Catalyst are available for testing. The [project file](../../../smart-relay-app/Clab.Smart.Relay.App/Clab.Smart.Relay.App.csproj) declares Android, iOS, and Mac Catalyst targets and adds Windows when built on Windows. See [development](../../development.md#app) for setup.
 
 ## User flow
 

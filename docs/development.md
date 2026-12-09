@@ -36,16 +36,22 @@ idf.py -p COMx flash monitor
 
 ## App
 
-Open [`smart-relay-app/Clab.Smart.Relay.sln`](../smart-relay-app/Clab.Smart.Relay.sln) with a .NET 9 MAUI environment for the selected platform. For Android, configure the Android SDK and an emulator or device. Use Windows and Android for day-to-day changes and verification. The planned sideload targets are Windows and Android.
+Open [`smart-relay-app/Clab.Smart.Relay.sln`](../smart-relay-app/Clab.Smart.Relay.sln) with the .NET 10 SDK and the .NET MAUI 10 workloads for your targets. The reference Windows environment uses .NET SDK `10.0.404` and MAUI workload manifest `10.0.110`. For Android, configure Android SDK Platform 36 and an emulator or device. Use a Mac with a compatible Apple toolchain for iOS and Mac Catalyst. Windows and Android are the primary development and planned sideload targets. See the [MAUI installation guide](https://learn.microsoft.com/en-us/dotnet/maui/get-started/installation?view=net-maui-10.0).
 
 Build either primary target from the repository root.
 
 ```powershell
-dotnet build .\smart-relay-app\Clab.Smart.Relay.App\Clab.Smart.Relay.App.csproj -f net9.0-windows10.0.19041.0
-dotnet build .\smart-relay-app\Clab.Smart.Relay.App\Clab.Smart.Relay.App.csproj -f net9.0-android
+dotnet --version
+dotnet workload list
+dotnet build .\smart-relay-app\Clab.Smart.Relay.App\Clab.Smart.Relay.App.csproj -f net10.0-windows10.0.19041.0
+dotnet build .\smart-relay-app\Clab.Smart.Relay.App\Clab.Smart.Relay.App.csproj -f net10.0-android
 ```
 
 To run it, select **Windows Machine** or the relevant Android device or emulator in your MAUI development environment. The app needs IPv4 connectivity to the main device for UDP discovery and TCP connectivity to its advertised broker. Use a target on the same local network to validate discovery.
+
+In VS Code, open the `smart-relay-app` folder and choose **Smart Relay (Windows)** in **Run and Debug** to launch on Windows. For Android, choose a phone or emulator with **.NET MAUI: Select Startup Device**, then use **Smart Relay (Selected Device)**. Press F5 to start the selected configuration.
+
+For a migration smoke check, launch the app on both platforms, confirm the Shell and **Scan** page render, and check that the known broker appears in the scan results. If a sideloaded package is available, check whether you can install the new package over it using the same signing identity.
 
 ## Bench checks
 

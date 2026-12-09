@@ -3,5 +3,25 @@
     // Hover to view descriptions of existing attributes.
     // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
     "version": "0.2.0",
-    "configurations": []
+    "configurations": [
+        {
+            "name": "Smart Relay (Windows)",
+            "type": "maui",
+            "request": "launch",
+            "project": "${workspaceFolder}/Clab.Smart.Relay.App/Clab.Smart.Relay.App.csproj",
+            "configuration": "Debug",
+            "platform": "windows",
+            "targetFramework": "net10.0-windows10.0.19041.0",
+            "device": "windowsmachine",
+            "preLaunchTask": "maui: Build"
+        },
+        {
+            "name": "Smart Relay (Selected Device)",
+            "type": "maui",
+            "request": "launch",
+            "project": "${workspaceFolder}/Clab.Smart.Relay.App/Clab.Smart.Relay.App.csproj",
+            "configuration": "Debug",
+            "preLaunchTask": "maui: Build"
+        }
+    ]
 }
