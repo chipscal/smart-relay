@@ -4,7 +4,7 @@ Run the commands below from the repository root unless a step changes the workin
 
 ## Firmware
 
-The reference setup is **ESP-IDF 5.4.1**, target **ESP32-S3**, and **Smart Relay WiFi R1 rev. 0.1**. Open an ESP-IDF shell and confirm the installed version. For a fresh build directory, select the target and open the configuration menu.
+The reference setup is **ESP-IDF 5.5.4**, target **ESP32-S3**, and **Smart Relay WiFi R1 rev. 0.1**. Open an ESP-IDF shell and confirm the installed version. For a fresh build directory, select the target and open the configuration menu.
 
 ```powershell
 Set-Location .\smart-relay-esp32

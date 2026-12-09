@@ -1,6 +1,6 @@
 # ESP32 firmware
 
-The firmware is an ESP-IDF project rooted at [`smart-relay-esp32/`](../../../smart-relay-esp32/). Its reference hardware is Smart Relay WiFi R1 rev. 0.1 with an ESP32-S3. The [dependency lockfile](../../../smart-relay-esp32/dependencies.lock) records ESP-IDF 5.4.1, the `esp32s3` target, and embedded Mosquitto `2.0.20~2`. See the [development guide](../../development.md#firmware) for setup.
+The firmware is an ESP-IDF project rooted at [`smart-relay-esp32/`](../../../smart-relay-esp32/). Its reference hardware is Smart Relay WiFi R1 rev. 0.1 with an ESP32-S3. The [dependency lockfile](../../../smart-relay-esp32/dependencies.lock) records ESP-IDF 5.5.4, the `esp32s3` target, and embedded Mosquitto `2.0.20~2`. See the [development guide](../../development.md#firmware) for setup.
 
 ## Board profiles
 
