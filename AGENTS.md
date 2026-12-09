@@ -7,6 +7,7 @@
 - Keep changes inside this repository and within the task. Preserve existing local edits. Record problems outside the current task as drafts in `local/issues/`. Follow the [draft format](docs/issues.md#3-draft-format). The owner reviews and publishes the drafts.
 - Keep credentials and device-specific values private. Skip files that appear to contain secrets, including `.env` files, keys, certificates, and local configurations containing Wi-Fi or MQTT credentials. Derive configuration shapes from code and declared options. Use placeholders in examples.
 - At the end of each task, report the files changed, checks performed, and any verification still needed.
+- Write every project document in English, including local plans, issue drafts, and verification notes. Use the owner's language in conversation.
 
 ### Git workflow
 
