@@ -163,6 +163,19 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         }
     }
 
+    internal DeviceChannels GetChannels()
+    {
+        lock (_stateLock)
+        {
+            if (LastTelemetryTimestamp == 0)
+                return null;
+
+            return new DeviceChannels(
+                    CurrentInputCount, VoltageInputCount, PulseInputCount, TemperatureInputCount, DigitalInputCount,
+                    RelayOutputCount, LatchOutputCount);
+        }
+    }
+
     private void ApplyTelemetry(ArraySegment<byte> payload)
     {
         // HREV|SREV|n_curr[0:3],n_volt[4:7]|n_pulse[0:3],n_temperature[4:7]

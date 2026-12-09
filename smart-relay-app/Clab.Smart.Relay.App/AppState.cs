@@ -55,6 +55,14 @@ namespace Clab.Smart.Relay.App
                         _knownDevices.TryGetValue(device.DeviceUID, out var currentDevice) && currentDevice == device;
         }
 
+        internal DeviceChannels GetDeviceChannels(string deviceUID)
+        {
+            lock (_sessionLock)
+            {
+                return deviceUID != null && _knownDevices.TryGetValue(deviceUID, out var device) ? device.GetChannels() : null;
+            }
+        }
+
         public async Task<bool> MqttConnectAsync(BrokerInfo broker, string username, string password)
         {
             await _sessionOperations.WaitAsync();

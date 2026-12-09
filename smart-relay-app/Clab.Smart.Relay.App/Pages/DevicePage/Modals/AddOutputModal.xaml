@@ -24,12 +24,14 @@
                     HorizontalOptions="Start" 
                     VerticalOptions="Center" />
                 
-                <Picker 
-                    ItemsSource="{Binding AllOutputTags}" 
-                    SelectedItem="{Binding Tag}"
+                <Picker
+                    x:Name="OutputPicker"
+                    IsEnabled="False"
+                    SelectedIndexChanged="OnOutputChanged"
                     Margin="10"
                     ItemDisplayBinding="{Binding ., Converter={StaticResource EnumToStringConverter}}">
                 </Picker>
+                <Label x:Name="ChannelStatus" Margin="10,0" IsVisible="False" />
 
                 <Grid 
                     RowDefinitions="*,*" ColumnDefinitions="*,0.5*,*">
@@ -46,6 +48,7 @@
                         Grid.Row="{OnIdiom Phone=1, Tablet=0, Desktop=0}"
                         x:Name="SaveBtn"
                         Text="Save" 
+                        IsEnabled="False"
                         Margin="10"
                         SemanticProperties.Hint="Cancel the operation"
                         Clicked="OnSaveClicked"

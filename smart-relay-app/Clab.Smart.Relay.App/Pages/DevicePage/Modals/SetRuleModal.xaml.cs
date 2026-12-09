@@ -1,111 +1,144 @@
 using System.Collections.ObjectModel;
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Threading.Tasks;
 using Clab.Smart.Relay.App.Common;
-using Microsoft.Maui.Controls;
 
-namespace Clab.Smart.Relay.App;
-
-
-public partial class SetRuleModal : ContentPage, INotifyPropertyChanged
+namespace Clab.Smart.Relay.App
 {
-
-    private string _deviceUID;
-    public string DeviceUID
+    public partial class SetRuleModal : ContentPage
     {
-        get => _deviceUID;
-        set
+        private readonly AppState _appState;
+        private ObservableCollection<DeviceUnaryConditionInfo> _conditions = new();
+        private DeviceTags? _action;
+        private bool _isVisible;
+        private bool _refreshingChannels;
+
+        public string DeviceUID { get; init; }
+        public ObservableCollection<DeviceUnaryConditionInfo> Conditions
         {
-            _deviceUID = value;
-            OnPropertyChanged();
-        }
-    }
-
-    private DeviceTags _action;
-    public DeviceTags Action
-    {
-        get => _action;
-        set
-        {
-            _action = value;
-            OnPropertyChanged();
-        }
-    }
-
-
-    public static readonly BindableProperty ConditionsProperty =
-        BindableProperty.Create(
-            nameof(Conditions),
-            typeof(ObservableCollection<DeviceUnaryConditionInfo>),
-            typeof(RuleListView),
-            default(ObservableCollection<DeviceUnaryConditionInfo>),
-            propertyChanged: OnConditionsChanged);
-
-    public ObservableCollection<DeviceUnaryConditionInfo> Conditions
-    {
-        get => (ObservableCollection<DeviceUnaryConditionInfo>)GetValue(ConditionsProperty);
-        set => SetValue(ConditionsProperty, value);
-    }
-
-    private static void OnConditionsChanged(BindableObject bindable, object oldValue, object newValue)
-    {
-        if (bindable is SetRuleModal control && newValue is ObservableCollection<DeviceUnaryConditionInfo> newCollection)
-        {
-            control.ConditionsCollection.ItemsSource = newCollection;
-        }
-    }
-
-    public ObservableCollection<DeviceTags> AllOutputTags { get; } = new ObservableCollection<DeviceTags>(
-            Enum.GetValues<DeviceTags>().Where(t => t.IsOutputProperty()));
-
-    public ObservableCollection<DeviceTags> AllInputTags { get; } = new ObservableCollection<DeviceTags>(
-            Enum.GetValues<DeviceTags>().Where(t => t.IsInputProperty()));
-
-    public SetRuleModal()
-    {
-        InitializeComponent();
-
-        BindingContext = this;
-    }
-
-
-
-    private async void OnCancelClicked(object? sender, EventArgs e)
-    {
-        await Navigation.PopModalAsync();
-    }
-
-    private async void OnSaveClicked(object? sender, EventArgs e)
-    {
-
-    }
-
-    private async void OnAddConditionClicked(object? sender, EventArgs e)
-    {
-        var taskCompletionSource = new TaskCompletionSource<DeviceUnaryConditionInfo>();
-
-        await Navigation.PushModalAsync(new SetUnaryConditionModal(taskCompletionSource)
-        {
-
-        });
-
-        try
-        {
-            var result = await taskCompletionSource.Task;
-            if (result != null) //always good
+            get => _conditions;
+            init
             {
-                // do something
+                _conditions = value ?? new();
+                OnPropertyChanged();
             }
         }
-        catch
-        {
-            //operation cancelled!
-        }
-    }
 
-    private async void OnDeleteConditionClicked(object? sender, EventArgs e)
-    {
-    
+        public DeviceTags? Action
+        {
+            get => _action;
+            init => _action = value;
+        }
+
+        public SetRuleModal(AppState appState)
+        {
+            _appState = appState;
+            InitializeComponent();
+        }
+
+        protected override void OnAppearing()
+        {
+            base.OnAppearing();
+            BindingContext = this;
+            _isVisible = true;
+            _appState.DevicesChanged += OnDevicesChanged;
+            _appState.MqttConnectionChanged += OnDevicesChanged;
+            RefreshChannels();
+        }
+
+        protected override void OnDisappearing()
+        {
+            _isVisible = false;
+            _appState.DevicesChanged -= OnDevicesChanged;
+            _appState.MqttConnectionChanged -= OnDevicesChanged;
+            base.OnDisappearing();
+        }
+
+        private void OnDevicesChanged(object sender, EventArgs e)
+        {
+            MainThread.BeginInvokeOnMainThread(RefreshChannels);
+        }
+
+        private void RefreshChannels()
+        {
+            if (!_isVisible)
+                return;
+
+            _refreshingChannels = true;
+            try
+            {
+                var channels = _appState.GetDeviceChannels(DeviceUID);
+                ChannelPicker.UpdateOptions(ActionPicker, channels?.Outputs ?? [], _action);
+                ActionPicker.IsEnabled = ActionPicker.Items.Count > 0;
+                UpdateSaveState(channels);
+            }
+            finally
+            {
+                _refreshingChannels = false;
+            }
+        }
+
+        private bool UpdateSaveState(DeviceChannels channels)
+        {
+            ChannelStatus.Text = channels switch
+            {
+                null => "Waiting for device telemetry.",
+                _ when channels.Outputs.Length == 0 => "This device reports no outputs.",
+                _ when _action is DeviceTags action && !channels.Outputs.Contains(action) =>
+                        "The saved action is unavailable. Select another output.",
+                _ when Conditions.Any(condition => condition.Port is not DeviceTags port ||
+                        _appState.GetDeviceChannels(condition.Target)?.Inputs.Contains(port) != true) =>
+                        "A condition uses an input that is unavailable. Check its source device.",
+                _ => string.Empty
+            };
+            ChannelStatus.IsVisible = ChannelStatus.Text.Length > 0;
+            SaveBtn.IsEnabled = ChannelStatus.Text.Length == 0 && ActionPicker.SelectedItem is DeviceTags selected &&
+                    channels?.Outputs.Contains(selected) == true;
+            return SaveBtn.IsEnabled;
+        }
+
+        private void OnActionChanged(object sender, EventArgs e)
+        {
+            if (!_isVisible || _refreshingChannels)
+                return;
+
+            _action = ActionPicker.SelectedItem as DeviceTags?;
+            UpdateSaveState(_appState.GetDeviceChannels(DeviceUID));
+        }
+
+        private async void OnCancelClicked(object sender, EventArgs e)
+        {
+            await Navigation.PopModalAsync();
+        }
+
+        private void OnSaveClicked(object sender, EventArgs e)
+        {
+            if (!UpdateSaveState(_appState.GetDeviceChannels(DeviceUID)))
+                return;
+        }
+
+        private async void OnAddConditionClicked(object sender, EventArgs e)
+        {
+            var completion = new TaskCompletionSource<DeviceUnaryConditionInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await Navigation.PushModalAsync(new SetUnaryConditionModal(_appState, completion) { Target = DeviceUID });
+            try
+            {
+                var condition = await completion.Task;
+                if (condition.Port is DeviceTags port && _appState.GetDeviceChannels(condition.Target)?.Inputs.Contains(port) == true)
+                    Conditions.Add(condition);
+
+                RefreshChannels();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+
+        private void OnDeleteConditionClicked(object sender, EventArgs e)
+        {
+            if (ConditionsCollection.SelectedItem is DeviceUnaryConditionInfo condition)
+            {
+                Conditions.Remove(condition);
+                RefreshChannels();
+            }
+        }
     }
 }

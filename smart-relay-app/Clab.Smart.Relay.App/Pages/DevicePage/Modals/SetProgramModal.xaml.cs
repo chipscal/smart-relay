@@ -11,6 +11,9 @@ namespace Clab.Smart.Relay.App;
 public partial class SetProgramModal : ContentPage, INotifyPropertyChanged
 {
 
+    private readonly AppState _appState;
+    private bool _isVisible;
+
     private string _deviceUID;
     public string DeviceUID
     {
@@ -104,7 +107,7 @@ public partial class SetProgramModal : ContentPage, INotifyPropertyChanged
         BindableProperty.Create(
             nameof(ActiveOutputs),
             typeof(ObservableCollection<DeviceTags>),
-            typeof(PropertyListView),
+            typeof(SetProgramModal),
             default(ObservableCollection<DeviceTags>),
             propertyChanged: OnDeviceStatusChanged);
 
@@ -135,39 +138,82 @@ public partial class SetProgramModal : ContentPage, INotifyPropertyChanged
     }
 
 
-    public ObservableCollection<DeviceTags> AllOutputTags { get; } = new ObservableCollection<DeviceTags>(
-            Enum.GetValues<DeviceTags>().Where(t => t.IsOutputProperty()));
-
-
-    public SetProgramModal()
+    public SetProgramModal(AppState appState)
     {
+        _appState = appState;
         InitializeComponent();
-
+        ActiveOutputs = new ObservableCollection<DeviceTags>();
         BindingContext = this;
     }
 
-    private async void OnAddOutputClicked(object? sender, EventArgs e)
+    protected override void OnAppearing()
     {
-        var taskCompletionSource = new TaskCompletionSource<DeviceTags>();
+        base.OnAppearing();
+        _isVisible = true;
+        _appState.DevicesChanged += OnDevicesChanged;
+        _appState.MqttConnectionChanged += OnDevicesChanged;
+        RefreshChannels();
+    }
 
-        await Navigation.PushModalAsync(new AddOutputModal(taskCompletionSource)
+    protected override void OnDisappearing()
+    {
+        _isVisible = false;
+        _appState.DevicesChanged -= OnDevicesChanged;
+        _appState.MqttConnectionChanged -= OnDevicesChanged;
+        base.OnDisappearing();
+    }
+
+    private void OnDevicesChanged(object sender, EventArgs e)
+    {
+        MainThread.BeginInvokeOnMainThread(RefreshChannels);
+    }
+
+    private void RefreshChannels()
+    {
+        if (_isVisible)
+            UpdateSaveState();
+    }
+
+    private bool UpdateSaveState()
+    {
+        var channels = _appState.GetDeviceChannels(DeviceUID);
+        ChannelStatus.Text = channels switch
         {
-            DeviceUID = this.DeviceUID,
+            null => "Waiting for device telemetry.",
+            _ when channels.Outputs.Length == 0 => "This device reports no outputs.",
+            _ when ActiveOutputs.Any(output => !channels.Outputs.Contains(output)) =>
+                    "Remove unavailable outputs before saving.",
+            _ => string.Empty
+        };
+        ChannelStatus.IsVisible = ChannelStatus.Text.Length > 0;
+        SaveBtn.IsEnabled = ChannelStatus.Text.Length == 0 && ActiveOutputs.Count > 0;
+        return SaveBtn.IsEnabled;
+    }
+
+    private async void OnAddOutputClicked(object sender, EventArgs e)
+    {
+        var completion = new TaskCompletionSource<DeviceTags>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await Navigation.PushModalAsync(new AddOutputModal(_appState, completion)
+        {
+            DeviceUID = DeviceUID
         });
 
         try
         {
-            var result = await taskCompletionSource.Task;
-            if (!ActiveOutputs.Contains(result))
+            var result = await completion.Task;
+            if (_appState.GetDeviceChannels(DeviceUID)?.Outputs.Contains(result) == true && !ActiveOutputs.Contains(result))
+            {
                 ActiveOutputs.Add(result);
+                ReorderActiveOutputs();
+            }
 
-            ReorderActiveOutputs();
+            RefreshChannels();
         }
-        catch
+        catch (OperationCanceledException)
         {
-            //operation cancelled!
         }
-	}
+    }
 
     private void ReorderActiveOutputs()
     {
@@ -177,12 +223,13 @@ public partial class SetProgramModal : ContentPage, INotifyPropertyChanged
             ActiveOutputs.Add(output);
     }
 
-    private async void OnDeleteOutputClicked(object? sender, EventArgs e)
+    private void OnDeleteOutputClicked(object sender, EventArgs e)
     {
         if (SelectedOutput != null)
         {
             ActiveOutputs.Remove(SelectedOutput.Value);
             SelectedOutput = null;
+            RefreshChannels();
         }
 	}
 
@@ -191,9 +238,10 @@ public partial class SetProgramModal : ContentPage, INotifyPropertyChanged
         await Navigation.PopModalAsync();
     }
     
-    private async void OnSaveClicked(object? sender, EventArgs e)
-	{
-		
-	}
+    private void OnSaveClicked(object sender, EventArgs e)
+    {
+        if (!UpdateSaveState())
+            return;
+    }
 
 }
