@@ -1,0 +1,66 @@
+# Device protocol
+
+This reference describes messages exchanged by the app and firmware on the local network. The [architecture](architecture.md) describes the device roles.
+
+## Broker discovery
+
+The app and client devices send the UTF-8 string `HELLO!` as an IPv4 UDP broadcast. The main device listens on UDP `46789` by default and replies to the sender with four newline-terminated fields.
+
+```text
+HELLO!
+<device-uid>
+<broker-ipv4>
+<broker-tcp-port>
+```
+
+The main device advertises its own UID and Wi-Fi IPv4 address. The UID is `R1` followed by the station MAC rendered as twelve hexadecimal digits. The default broker port is TCP `1883`. The fixed discovery port in the app must match `CONFIG_MAIN_DISCOVERY_SERVICE_PORT` in firmware. The app extracts the advertised endpoint. The firmware client still needs to decode it.
+
+Source files are [firmware `comm.cpp`](../smart-relay-esp32/main/src/comm.cpp) and [app `DiscoveryServiceClient.cs`](../smart-relay-app/Clab.Smart.Relay.App/Library/DiscoveryServiceClient.cs).
+
+## MQTT topics
+
+Topic paths include the leading `/`. The app and device models identify properties by their `alias`. The firmware MQTT client uses TCP and publishes messages at QoS 0 with retention off.
+
+| Topic | Publisher | Contents |
+| --- | --- | --- |
+| `/dev/{uid}/telem` | Firmware | Base64-encoded device telemetry. |
+| `/dev/{uid}/prop/{alias}/desired` | App | Requested encoded property value. |
+| `/dev/{uid}/prop/{alias}/value` | Firmware | Encoded current value returned after an accepted write or a successful query. |
+| `/dev/{uid}/cmd/{command}/exec` | App | Base64-encoded 32-bit timestamp in Unix seconds followed by optional command data. |
+| `/dev/{uid}/cmd/{command}/ack` | Firmware | Base64-encoded copy of the command timestamp when the handler returns an acknowledgment. |
+| `/dev/{uid}/cmd/{command}/nack` | Firmware | Base64-encoded copy of the command timestamp on a negative acknowledgment. |
+
+The `query` command appends the UTF-8 property alias after the timestamp. A successful query publishes only `/value`. A query that cannot locate the property can return `/nack`. The current app helper waits for an acknowledgment, so a successful query can update the device model while the waiting caller remains pending. Firmware also recognizes latch `refresh`, `restart`, and `restart-hard`.
+
+Sources for dispatch and payload handling are [firmware `control.cpp`](../smart-relay-esp32/main/src/control.cpp), [app `Device.cs`](../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs), and [app aliases in `DeviceTags.cs`](../smart-relay-app/Clab.Smart.Relay.App/Library/DeviceTags.cs).
+
+## Periodic telemetry payload
+
+The periodic publisher in `app_main` sends the following fields in order before Base64 encoding. Multibyte numbers are little-endian.
+
+| Position | Field |
+| --- | --- |
+| Bytes 0–3 | UTC timestamp as `uint32` Unix seconds. |
+| Bytes 4–5 | Hardware revision byte, then software revision byte with major in the high nibble and minor in the low nibble. |
+| Bytes 6–7 | Packed channel counts. Byte 6 contains current and voltage counts. Byte 7 contains pulse and temperature counts. The first count in each byte uses the high nibble. |
+| Bytes 8–11 | Latch count, relay count, digital input count, then a reserved zero byte. |
+| Bytes 12–23 | Three `uint32` bit masks in order for latch outputs, relay outputs, and digital inputs. Bit 0 represents channel index 0. |
+| From byte 24 | `uint16` readings in channel order, grouped by current (µA), voltage (mV), pulse count, and temperature (hundredths of a kelvin). Group lengths come from the header counts. |
+| After the readings | Model name bytes, including the terminating NUL. |
+
+Two current mismatches matter when checking this format. The app reads the packed software revision byte as a single number and assigns the latch count to its `RelayOutputCount` model field. The firmware control task also publishes an I/O-only report on the same topic when outputs change. That path omits the timestamp and model fields expected by the app decoder.
+
+The payload layout comes from [the periodic publisher](../smart-relay-esp32/main/src/main.cpp), [the I/O report writer](../smart-relay-esp32/components/iot_services/src/io_service.cpp), and [the app decoder](../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs).
+
+## Writable properties
+
+An accepted write applies the decoded value, stores the original MQTT payload in NVS under the alias, and publishes it back on `/value`. The current firmware handler recognizes the following aliases.
+
+| Alias | Contents after Base64 decoding |
+| --- | --- |
+| `rd{index}` and `ld{index}` | Two bytes for relay or latch timing, with start delay followed by stop delay in seconds. |
+| `over` | Two little-endian `uint32` override masks, latch first and relay second. |
+| `pf{index}` | A little-endian `uint16` pulse filter delay. |
+| `rule{index}` | Combined rule text with semicolon-separated condition slots inside braces, followed by an output port such as `r0`. A condition has the form `<port>[<index>]<operator><value>,<target-uid>`. |
+
+The firmware loads `prog{index}` records from NVS and evaluates them in the control loop. The current `/desired` handler has no `prog` write branch. See [the property handler](../smart-relay-esp32/main/src/control.cpp), [the control service](../smart-relay-esp32/components/iot_services/src/ctrl_service.cpp), and [firmware formats](../smart-relay-esp32/components/iot_services/include/iot_services/comm_api.h).

@@ -1,0 +1,75 @@
+# Development and verification
+
+Run the commands below from the repository root unless a step changes the working directory. Commands use PowerShell syntax. Review the board and local settings before running firmware on a device.
+
+## Firmware
+
+The reference setup is **ESP-IDF 5.4.1**, target **ESP32-S3**, and **Smart Relay WiFi R1 rev. 0.1**. Open an ESP-IDF shell and confirm the installed version. For a fresh build directory, select the target and open the configuration menu.
+
+```powershell
+Set-Location .\smart-relay-esp32
+idf.py --version
+idf.py set-target esp32s3
+idf.py menuconfig
+```
+
+`set-target` can regenerate `sdkconfig`. For an existing correctly configured checkout, start with `menuconfig` or `build`.
+
+| Area | Verify in `menuconfig` |
+| --- | --- |
+| **IoT Service** | Select **Smart Relay WiFi R1** and set the Wi-Fi SSID and password for the local network. The firmware uses Wi-Fi station mode. Network settings belong in the local `sdkconfig`. |
+| **Main Service** | Confirm the broker listen port, discovery port, and digital input used by the DIP switch. Kconfig defaults are TCP `1883` and UDP `46789`. The app uses that UDP port directly. |
+| **Bluetooth** | Enable the NimBLE host used by the firmware. |
+| **Partition Table** | Verify whether the build uses the repository's custom `partitions.csv` and confirm that the selected flash size fits the intended layout. The custom layout contains a factory application and two OTA slots. |
+
+The menu is backed by [main/Kconfig](../smart-relay-esp32/main/Kconfig) and [components/iot_services/Kconfig](../smart-relay-esp32/components/iot_services/Kconfig). The [board profile](projects/firmware/README.md#board-profiles) identifies the selected pinout.
+
+```powershell
+idf.py build
+```
+
+A successful build produces the firmware image in `smart-relay-esp32/build/`. To flash and inspect boot logs on the bench, substitute the board's serial port for `COMx`.
+
+```powershell
+idf.py -p COMx flash monitor
+```
+
+## App
+
+Open [`smart-relay-app/Clab.Smart.Relay.sln`](../smart-relay-app/Clab.Smart.Relay.sln) with a .NET 9 MAUI environment for the selected platform. For Android, configure the Android SDK and an emulator or device. Use Windows and Android for day-to-day changes and verification. The planned sideload targets are Windows and Android.
+
+Build either primary target from the repository root.
+
+```powershell
+dotnet build .\smart-relay-app\Clab.Smart.Relay.App\Clab.Smart.Relay.App.csproj -f net9.0-windows10.0.19041.0
+dotnet build .\smart-relay-app\Clab.Smart.Relay.App\Clab.Smart.Relay.App.csproj -f net9.0-android
+```
+
+To run it, select **Windows Machine** or the relevant Android device or emulator in your MAUI development environment. The app needs IPv4 connectivity to the main device for UDP discovery and TCP connectivity to its advertised broker. Use a target on the same local network to validate discovery.
+
+## Bench checks
+
+| Check | Expected observation |
+| --- | --- |
+| Boot the main device with its DIP switch in broker mode | Serial logs show Wi-Fi startup, the discovery responder, and the embedded broker. |
+| Scan from the app on the same network | The main device appears with an advertised address and port. |
+| Select the broker and open **Devices** | The device list receives the main device UID after the app sees its MQTT traffic. By default periodic telemetry uses a 60-second interval. |
+| Open the device and inspect its status | The app has an incoming telemetry sample to display. Compare the reported inputs, output state, and revisions with the bench device. |
+| Boot a second ESP32 in client mode | The main device responds to discovery. Using the advertised endpoint remains a pending firmware step. See [startup and control](projects/firmware/README.md#startup-and-control). |
+
+If the app sees the broker but lists no devices, check the device's MQTT connection and telemetry log. If it sees no brokers, check the DIP switch role, IPv4 broadcast reachability, and UDP port agreement. See the [device protocol](protocol.md) for what the app expects on the network.
+
+## Firmware component tests
+
+[`smart-relay-esp32/test/`](../smart-relay-esp32/test/) is a separate ESP-IDF Unity test application. Its interactive menu runs tests from [`components/iot_services/test/`](../smart-relay-esp32/components/iot_services/test/), covering ADC, RTC, I/O, storage, Wi-Fi, and the firmware communication API. Some tests exercise real hardware or Wi-Fi. Select only the cases for your bench setup.
+
+From the repository root, configure the test project independently and select the `iot_services` component. Open the test project's `menuconfig` to set the board and any required network parameters.
+
+```powershell
+Set-Location .\smart-relay-esp32\test
+idf.py -T iot_services set-target esp32s3
+idf.py -T iot_services menuconfig
+idf.py -T iot_services build
+```
+
+Flashing the test project installs the Unity test application. On a board reserved for these tests, use `idf.py -T iot_services -p COMx flash monitor` and select the required cases from the UART menu. The root `pytest_hello_world.py` still checks the ESP-IDF example output. The MAUI solution currently contains the app project and no automated test project.
