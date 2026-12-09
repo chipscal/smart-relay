@@ -9,6 +9,8 @@
 
 The [GitHub task form](../.github/ISSUE_TEMPLATE/agent-task.yml) uses the same sections for issues entered directly on GitHub.
 
+The [issue-closing workflow](../.github/workflows/close-issues-on-merge.yml) runs after a pull request is merged into `main`. It reads same-repository issue numbers following `Close`, `Fix`, or `Resolve` keywords in the PR description, including their common variants. It skips examples in inline code or fenced blocks, references to pull requests, and issues that GitHub has already closed.
+
 ## 2. Labels
 
 Use exactly one `type/` label, exactly one `priority/` label, and one or more `area/` labels. `agent-ready` and `needs-owner` are mutually exclusive.
