@@ -168,6 +168,16 @@ public class HumanInteractions
     /// <returns>human readable string according to tag and value</returns>
     public static IEnumerable<string> ConvertPropertyToHuman(DeviceTags tag, string value, bool prefix = false, bool unitMeasure = true)
     {
+        if (tag == DeviceTags.OVERRIDE)
+        {
+            var status = DevicePortStatus.FromEncodedOverride(value);
+            if (status == null)
+                return null;
+
+            var active = status.ActiveLatch.Concat(status.ActiveRelay).Select(ConvertTagToHuman).ToArray();
+            return active.Length == 0 ? ["none"] : active;
+        }
+
         if (tag.IsPulseFilter() || tag.IsOutputDelay())
         {
             Span<byte> bytes = stackalloc byte[sizeof(ushort)];
@@ -221,19 +231,6 @@ public class HumanInteractions
             else
             {
                 var decodedBuffer = Convert.FromBase64String(value);
-
-                if (tag == DeviceTags.OVERRIDE)
-                {
-                    var status = new DevicePortStatus();
-                    status.ParseFrom(decodedBuffer);
-
-                    var allActives = status.ActiveLatch.Concat(status.ActiveRelay);
-                    
-                    if (allActives.Any())
-                        return allActives.Select(t => ConvertTagToHuman(t));
-                    else
-                        return ["none"];
-                }
 
                 return [Encoding.UTF8.GetString(decodedBuffer)];
             }

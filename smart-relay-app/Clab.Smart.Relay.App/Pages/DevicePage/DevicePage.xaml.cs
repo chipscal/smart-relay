@@ -294,14 +294,18 @@ namespace Clab.Smart.Relay.App
         private async Task EditPropertyAsync(DevicePropertyInfo property)
         {
             var device = _device;
+            var tag = property.DeviceProperty.Tag;
             if (_isEditingProperty || !_isVisible || device == null || device != FindCurrentDevice() ||
-                    device.DeviceUID != property.DeviceUID || !device.CanEditTimingProperty(property.DeviceProperty.Tag))
+                    device.DeviceUID != property.DeviceUID || (tag != DeviceTags.OVERRIDE && !device.CanEditTimingProperty(tag)))
                 return;
 
             _isEditingProperty = true;
             try
             {
-                await Navigation.PushModalAsync(new SetPropertyModal(_appState, device, property.DeviceProperty.Tag));
+                ContentPage editor = tag == DeviceTags.OVERRIDE
+                        ? new SetOverrideModal(_appState, device)
+                        : new SetPropertyModal(_appState, device, tag);
+                await Navigation.PushModalAsync(editor);
             }
             finally
             {

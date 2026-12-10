@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -73,44 +74,35 @@ public class DevicePortStatus
 
     public bool ParseFrom(byte[] input)
     {
-        if (input.Length < 2 * sizeof(UInt32))
+        if (input == null || input.Length < 2 * sizeof(uint))
             return false;
 
-        var buffer = new byte[sizeof(uint)];
-
-        Array.Copy(input, 0, buffer, 0, sizeof(uint));
-        if (!BitConverter.IsLittleEndian)
-            Array.Reverse(buffer, 0, sizeof(uint));
-
-        _latchMask = BitConverter.ToUInt32(buffer);
-
-        Array.Copy(input, sizeof(uint), buffer, 0, sizeof(uint));
-        if (!BitConverter.IsLittleEndian)
-            Array.Reverse(buffer, 0, sizeof(uint));
-        
-        
-        _relayMask = BitConverter.ToUInt32(buffer);
-
+        ReadMasks(input);
         return true;
+    }
+
+    internal static DevicePortStatus FromEncodedOverride(string value)
+    {
+        Span<byte> bytes = stackalloc byte[2 * sizeof(uint)];
+        if (value == null || !Convert.TryFromBase64String(value, bytes, out var length) || length != bytes.Length)
+            return null;
+
+        var status = new DevicePortStatus();
+        status.ReadMasks(bytes);
+        return status;
+    }
+
+    private void ReadMasks(ReadOnlySpan<byte> bytes)
+    {
+        _latchMask = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+        _relayMask = BinaryPrimitives.ReadUInt32LittleEndian(bytes[sizeof(uint)..]);
     }
 
     public byte[] Serialize()
     {
         var toRet = new byte[2 * sizeof(uint)];
-
-        var buffer = BitConverter.GetBytes(_latchMask);
-        if (!BitConverter.IsLittleEndian)
-            Array.Reverse(buffer, 0, sizeof(uint));
-
-        Array.Copy(buffer, 0, toRet, 0, sizeof(uint));
-
-        buffer = BitConverter.GetBytes(_relayMask);
-        if (!BitConverter.IsLittleEndian)
-            Array.Reverse(buffer, 0, sizeof(uint));
-
-        Array.Copy(buffer, 0, toRet, sizeof(uint), sizeof(uint));
-
-
+        BinaryPrimitives.WriteUInt32LittleEndian(toRet, _latchMask);
+        BinaryPrimitives.WriteUInt32LittleEndian(toRet.AsSpan(sizeof(uint)), _relayMask);
         return toRet;
     }
 }

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:app="clr-namespace:Clab.Smart.Relay.App"
+             x:Class="Clab.Smart.Relay.App.SetOverrideModal">
+    <ScrollView>
+        <Grid ColumnDefinitions="*,2*,*" Padding="20">
+            <VerticalStackLayout Spacing="10"
+                                 Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}"
+                                 Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}">
+                <app:DeviceHeaderView Title="{Binding DeviceUID}" Model="{Binding ModelName}" />
+                <Label Text="Manual override" Style="{StaticResource Headline}"
+                       SemanticProperties.HeadingLevel="Level2" />
+                <Label Text="Select outputs to force on. Clear a selection to return it to automatic control." />
+                <VerticalStackLayout x:Name="OutputsList" IsEnabled="False" Spacing="8"
+                                     BindableLayout.ItemsSource="{Binding Outputs}">
+                    <BindableLayout.ItemTemplate>
+                        <DataTemplate>
+                            <Border Padding="12">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                    <VerticalStackLayout Spacing="2">
+                                        <Label Text="{Binding Name}" FontAttributes="Bold" />
+                                        <Label Text="{Binding AppliedText}" />
+                                        <Label Text="{Binding ReportedState}" />
+                                    </VerticalStackLayout>
+                                    <HorizontalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
+                                        <CheckBox IsChecked="{Binding Requested, Mode=TwoWay}"
+                                                  SemanticProperties.Description="{Binding Name, StringFormat='Force {0} on'}" />
+                                        <Label Text="Force on" VerticalOptions="Center" />
+                                    </HorizontalStackLayout>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </BindableLayout.ItemTemplate>
+                </VerticalStackLayout>
+                <Label x:Name="StatusLabel" IsVisible="False" />
+                <Button x:Name="ReadBtn" Text="Read override" Clicked="OnReadClicked" IsVisible="False" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                    <Button x:Name="CancelBtn" Text="Cancel" Clicked="OnCancelClicked" />
+                    <Button x:Name="SaveBtn" Grid.Column="1" Text="Save" Clicked="OnSaveClicked" IsEnabled="False" />
+                </Grid>
+            </VerticalStackLayout>
+        </Grid>
+    </ScrollView>
+</ContentPage>
