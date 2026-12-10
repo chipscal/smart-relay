@@ -6,16 +6,20 @@
 
 1. **Home** opens **Scan**. The Home page also has a manual connection control whose handler is empty.
 2. **Scan** discovers brokers over IPv4 UDP. Select a broker and connect to open **Devices**.
-3. **Devices** lists UIDs observed by `AppState` in incoming MQTT topics. A device can appear on the list after its first message arrives.
+3. **Devices** shows saved devices for the connected broker as soon as the connection opens. A saved device opens in read-only mode with the last known telemetry until it sends a frame during the current connection. New devices appear when the app observes their MQTT traffic.
 4. **Device** shows the selected UID, model, input and output status, properties, and rules. The page builds a narrow or wide layout and requests properties as it loads. The timing property editor supports relay and latch delays and pulse filters. The manual override editor shows the applied override separately from the output state and lets you force or release supported outputs. Both editors close after the device confirms the value. The page also includes rule and program editors whose save handlers are unfinished.
+
+Open **Wi-Fi setup** from the app menu to configure a nearby relay over Bluetooth before connecting to MQTT. Select the relay by UID, enter its SSID and password, and save. Use an empty password for an open network. First setup uses the shared initial PIN. The app generates and saves the device PIN in platform secure storage. Use **Show saved Bluetooth PIN** to pair another app installation. The public initial PIN allows a nearby client to claim an unconfigured board, so perform initial setup in a controlled environment.
 
 ## Source map
 
 | Source | Responsibility |
 | --- | --- |
-| [`AppShell.xaml`](../../../smart-relay-app/Clab.Smart.Relay.App/AppShell.xaml) | Home, Scan, Devices, and Device routes. |
+| [`AppShell.xaml`](../../../smart-relay-app/Clab.Smart.Relay.App/AppShell.xaml) | Home, Scan, Devices, Device, and Wi-Fi setup routes. |
 | [`MauiProgram.cs`](../../../smart-relay-app/Clab.Smart.Relay.App/MauiProgram.cs) and [`AppState.cs`](../../../smart-relay-app/Clab.Smart.Relay.App/AppState.cs) | Register the shared app state, manage the MQTT client, and track devices by UID. |
 | [`DiscoveryServiceClient.cs`](../../../smart-relay-app/Clab.Smart.Relay.App/Library/DiscoveryServiceClient.cs) | Send discovery broadcasts and decode the broker's advertised name, IPv4 address, and TCP port. |
+| [`DeviceHistory.cs`](../../../smart-relay-app/Clab.Smart.Relay.App/Library/DeviceHistory.cs) | Store last known telemetry and device membership in app-local files keyed by broker UID. Use the endpoint when discovery provides no UID. |
+| [`WifiProvisioning.cs`](../../../smart-relay-app/Clab.Smart.Relay.App/Library/WifiProvisioning.cs) | Discover and configure relays over BLE and store their PINs in secure storage by device UID. |
 | [`MQTTClient.cs`](../../../smart-relay-app/Clab.Smart.Relay.App/Library/MQTTClient.cs) and [`TopicTree.cs`](../../../smart-relay-app/Clab.Smart.Relay.App/Library/TopicTree.cs) | Wrap the managed MQTTnet client and dispatch messages to matching callbacks. |
 | [`Device.cs`](../../../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs) and [`DeviceTags.cs`](../../../smart-relay-app/Clab.Smart.Relay.App/Library/DeviceTags.cs) | Decode telemetry, track properties, and route device commands and property updates through MQTT. |
 | [`Pages/DevicePage/`](../../../smart-relay-app/Clab.Smart.Relay.App/Pages/DevicePage/) and [`Components/`](../../../smart-relay-app/Clab.Smart.Relay.App/Components/) | Build device views and provide editors for properties, rules, and programs. |

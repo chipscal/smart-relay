@@ -1,0 +1,408 @@
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Plugin.BLE;
+using Plugin.BLE.Abstractions;
+using Plugin.BLE.Abstractions.Contracts;
+using Plugin.BLE.Abstractions.Exceptions;
+#if WINDOWS
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Windows.Devices.Bluetooth;
+using Windows.Devices.Bluetooth.GenericAttributeProfile;
+using Windows.Devices.Enumeration;
+using Windows.Foundation;
+using Windows.Security.Cryptography;
+using WireCharacteristic = Windows.Devices.Bluetooth.GenericAttributeProfile.GattCharacteristic;
+#else
+using WireCharacteristic = Plugin.BLE.Abstractions.Contracts.ICharacteristic;
+#endif
+
+namespace Clab.Smart.Relay.App
+{
+    internal sealed record NearbyRelay(string DeviceUID, IDevice Device);
+
+    internal enum WifiSetupResult : byte
+    {
+        READY,
+        APPLYING,
+        SAVED,
+        NETWORK_FAILED,
+        STORAGE_FAILED
+    }
+
+    internal sealed class WifiProvisioning
+    {
+        private const int InitialPin = 762801;
+        private const int CompleteLocalNameRecord = 0x09;
+        private const int HeaderSize = 7;
+        private const int FragmentDataSize = 19;
+        private const byte ProtocolVersion = 1;
+
+        private static readonly Guid ServiceId = new("fc5820b0-0d4a-4873-9022-1de995f67110");
+        private static readonly Guid CommandId = new("fc5820b0-0d4a-4873-9022-1de995f67111");
+        private static readonly Guid StatusId  = new("fc5820b0-0d4a-4873-9022-1de995f67112");
+        private static readonly Regex DeviceUIDPattern = new("^R1[0-9A-Fa-f]{12}$");
+
+        private static string PinKey(string deviceUID) => $"wifi-ble-pin-v1:{deviceUID}";
+
+        internal Task<string> GetStoredPinAsync(string deviceUID) => SecureStorage.Default.GetAsync(PinKey(deviceUID));
+
+        private static string GetAdvertisedUID(IDevice device)
+        {
+            var data = device.AdvertisementRecords?.Where(record => (int)record.Type == CompleteLocalNameRecord)
+                    .Select(record => record.Data).FirstOrDefault();
+            return data != null ? Encoding.UTF8.GetString(data) : device.Name ?? string.Empty;
+        }
+
+        internal async Task<NearbyRelay[]> ScanAsync(CancellationToken cancellationToken)
+        {
+#if ANDROID
+            var permission = OperatingSystem.IsAndroidVersionAtLeast(31)
+                    ? await Permissions.RequestAsync<Permissions.Bluetooth>()
+                    : await Permissions.RequestAsync<Permissions.LocationWhenInUse>();
+            if (permission != PermissionStatus.Granted)
+                throw new InvalidOperationException("Allow Bluetooth discovery in system settings.");
+#endif
+            var bluetooth = CrossBluetoothLE.Current;
+#if IOS || MACCATALYST
+            // Creating the CoreBluetooth manager starts its permission and state callbacks.
+            for (int k = 0; k < 20 && bluetooth.State == BluetoothState.Unknown; k++)
+                await Task.Delay(250, cancellationToken);
+#endif
+            if (bluetooth.State != BluetoothState.On)
+                throw new InvalidOperationException("Turn on Bluetooth and allow the app to use it.");
+
+            var adapter = bluetooth.Adapter;
+            adapter.ScanTimeout = 5000;
+            adapter.ScanMode = ScanMode.LowLatency;
+            var devices = new Dictionary<string, NearbyRelay>(StringComparer.OrdinalIgnoreCase);
+            EventHandler<Plugin.BLE.Abstractions.EventArgs.DeviceEventArgs> onAdvertisement = (_, args) =>
+            {
+                var name = GetAdvertisedUID(args.Device);
+                if (!DeviceUIDPattern.IsMatch(name))
+                    return;
+
+                lock (devices)
+                    devices[name] = new NearbyRelay(name.ToUpperInvariant(), args.Device);
+            };
+            adapter.DeviceAdvertised += onAdvertisement;
+            try
+            {
+                await adapter.StartScanningForDevicesAsync(allowDuplicatesKey: true, cancellationToken: cancellationToken);
+                lock (devices)
+                    return devices.Values.OrderBy(device => device.DeviceUID).ToArray();
+            }
+            finally
+            {
+                adapter.DeviceAdvertised -= onAdvertisement;
+            }
+        }
+
+        internal static (byte[] Network, byte[] Password) EncodeCredentials(string network, string password)
+        {
+            var networkBytes = Encoding.UTF8.GetBytes(network ?? string.Empty);
+            var passwordBytes = Encoding.UTF8.GetBytes(password ?? string.Empty);
+            if (networkBytes.Length is < 1 or > 32 || networkBytes.Contains((byte)0))
+                throw new ArgumentException("Enter a network name of 1–32 UTF-8 bytes.");
+
+            if ((passwordBytes.Length != 0 && passwordBytes.Length is < 8 or > 64) ||
+                    passwordBytes.Contains((byte)0) ||
+                    (passwordBytes.Length == 64 && !(password ?? string.Empty).All(Uri.IsHexDigit)))
+                throw new ArgumentException("Use an empty password for an open network, 8–63 UTF-8 bytes, or a 64-digit hex key.");
+
+            return (networkBytes, passwordBytes);
+        }
+
+        internal async Task<WifiSetupResult?> ApplyAsync(NearbyRelay relay, byte[] network, byte[] password,
+                Func<bool, string, Task<string>> getPairingPinAsync, Action onApplying, CancellationToken cancellationToken)
+        {
+            var device = relay.Device;
+#if WINDOWS
+            var windowsStep = "open Bluetooth device";
+            BluetoothLEDevice nativeDevice = null;
+            IReadOnlyList<GattDeviceService> discoveredServices = [];
+#else
+            var adapter = CrossBluetoothLE.Current.Adapter;
+#endif
+            try
+            {
+#if WINDOWS
+                if (device.NativeDevice is not BluetoothLEDevice discoveredDevice)
+                    throw new InvalidOperationException("The Bluetooth device is no longer available. Scan again.");
+
+                // Uncached GATT discovery establishes the Windows connection.
+                nativeDevice = await BluetoothLEDevice.FromIdAsync(discoveredDevice.DeviceId).AsTask(cancellationToken);
+                if (nativeDevice == null)
+                    throw new InvalidOperationException("Windows could not open the Bluetooth device. Scan again.");
+
+                windowsStep = "enumerate GATT services";
+                var services = await nativeDevice.GetGattServicesAsync(BluetoothCacheMode.Uncached).AsTask(cancellationToken);
+                if (services.Status != GattCommunicationStatus.Success)
+                    throw new InvalidOperationException($"Bluetooth service discovery failed ({services.Status}, ATT error {services.ProtocolError}).");
+
+                discoveredServices = services.Services;
+                var nativeService = discoveredServices.FirstOrDefault(service => service.Uuid == ServiceId);
+                if (nativeService == null)
+                    throw new InvalidOperationException($"Windows found {discoveredServices.Count} GATT services, but the Wi-Fi setup service was missing.");
+
+                windowsStep = "request access to Wi-Fi setup service";
+                var access = await nativeService.RequestAccessAsync().AsTask(cancellationToken);
+                if (access != DeviceAccessStatus.Allowed)
+                    throw new InvalidOperationException($"Windows could not grant access to the Wi-Fi setup service ({access}).");
+
+                windowsStep = "discover Wi-Fi setup characteristics";
+                var characteristics = await nativeService.GetCharacteristicsAsync(BluetoothCacheMode.Uncached).AsTask(cancellationToken);
+                if (characteristics.Status != GattCommunicationStatus.Success)
+                    throw new InvalidOperationException($"Bluetooth characteristic discovery failed ({characteristics.Status}, ATT error {characteristics.ProtocolError}).");
+
+                var command = characteristics.Characteristics.FirstOrDefault(characteristic => characteristic.Uuid == CommandId);
+                var status = characteristics.Characteristics.FirstOrDefault(characteristic => characteristic.Uuid == StatusId);
+#else
+                await adapter.ConnectToDeviceAsync(device, cancellationToken: cancellationToken);
+                var service = await device.GetServiceAsync(ServiceId, cancellationToken)
+                        ?? throw new InvalidOperationException("This device does not offer Wi-Fi setup over Bluetooth.");
+                var command = await service.GetCharacteristicAsync(CommandId, cancellationToken);
+                var status = await service.GetCharacteristicAsync(StatusId, cancellationToken);
+#endif
+                if (command == null || status == null)
+                    throw new InvalidOperationException("This device does not expose the expected Wi-Fi setup characteristics.");
+
+#if WINDOWS
+                windowsStep = "read Wi-Fi setup status";
+#endif
+                var (configured, state) = await ReadStateAsync(status, cancellationToken);
+                if (state is WifiSetupResult.APPLYING or WifiSetupResult.SAVED)
+                    throw new InvalidOperationException("The board is finishing another change. Scan again in a moment.");
+
+                var key = PinKey(relay.DeviceUID);
+                string storedPin;
+                try
+                {
+                    storedPin = await GetStoredPinAsync(relay.DeviceUID);
+                }
+                catch (Exception exception)
+                {
+                    throw new InvalidOperationException($"Could not read the Bluetooth PIN from secure storage ({exception.GetType().Name}).");
+                }
+                var currentPin = configured ? storedPin : InitialPin.ToString("D6", CultureInfo.InvariantCulture);
+                var pin = await getPairingPinAsync(configured, currentPin);
+                if (pin == null)
+                    return null;
+
+                if (pin.Length != 6 || !pin.All(char.IsAsciiDigit))
+                    throw new ArgumentException("The Bluetooth PIN must have six digits.");
+
+#if WINDOWS
+                windowsStep = "authenticate pairing and read protected characteristic";
+                await PairWindowsAsync(nativeDevice, pin, cancellationToken);
+                command.ProtectionLevel = GattProtectionLevel.EncryptionAndAuthenticationRequired;
+#endif
+                await AuthenticateAsync(command, cancellationToken);
+
+                uint replacement = uint.MaxValue;
+                if (!configured)
+                {
+                    if (!uint.TryParse(storedPin, CultureInfo.InvariantCulture, out replacement) ||
+                            replacement > 999999 || replacement == InitialPin)
+                    {
+                        do
+                        {
+                            replacement = (uint)RandomNumberGenerator.GetInt32(1_000_000);
+                        } while (replacement == InitialPin);
+                    }
+
+                    // Persist the candidate first so an interrupted response cannot strand the board.
+                    await SavePinAsync(key, replacement.ToString("D6", CultureInfo.InvariantCulture));
+                }
+                else if (storedPin == null)
+                {
+                    await SavePinAsync(key, pin);
+                }
+
+#if WINDOWS
+                windowsStep = "write Wi-Fi settings";
+#endif
+                await WriteCredentialsAsync(command, network, password, replacement, cancellationToken);
+                onApplying();
+#if WINDOWS
+                windowsStep = "read Wi-Fi provisioning result";
+#endif
+                while (true)
+                {
+                    var (_, result) = await ReadStateAsync(status, cancellationToken);
+                    if (result is WifiSetupResult.SAVED or WifiSetupResult.NETWORK_FAILED or WifiSetupResult.STORAGE_FAILED)
+                        return result;
+
+                    await Task.Delay(400, cancellationToken);
+                }
+            }
+#if WINDOWS
+            catch (COMException exception)
+            {
+                var message = $"Windows Bluetooth could not {windowsStep} (HRESULT 0x{exception.HResult:X8}).";
+                System.Diagnostics.Debug.WriteLine(message);
+                throw new InvalidOperationException(message, exception);
+            }
+#endif
+            finally
+            {
+#if WINDOWS
+                foreach (var service in discoveredServices)
+                    service.Dispose();
+
+                nativeDevice?.Dispose();
+#else
+                if (adapter.ConnectedDevices.Contains(device))
+                {
+                    try
+                    {
+                        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        await adapter.DisconnectDeviceAsync(device, timeout.Token);
+                    }
+                    catch (Exception exception)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"Closing Bluetooth setup failed with {exception.GetType().Name}.");
+                    }
+                }
+#endif
+            }
+        }
+
+        private static async Task SavePinAsync(string key, string pin)
+        {
+            try
+            {
+                await SecureStorage.Default.SetAsync(key, pin);
+            }
+            catch (Exception exception)
+            {
+                throw new InvalidOperationException($"Could not save the Bluetooth PIN in secure storage ({exception.GetType().Name}).");
+            }
+        }
+
+#if WINDOWS
+        private static async Task PairWindowsAsync(BluetoothLEDevice nativeDevice, string pin, CancellationToken cancellationToken)
+        {
+            var pairing = nativeDevice.DeviceInformation.Pairing;
+            if (!pairing.IsPaired)
+            {
+                var custom = pairing.Custom;
+                TypedEventHandler<DeviceInformationCustomPairing, DevicePairingRequestedEventArgs> onPairing =
+                        (_, args) => args.Accept(pin);
+                custom.PairingRequested += onPairing;
+                try
+                {
+                    var result = await custom.PairAsync(DevicePairingKinds.ProvidePin,
+                            DevicePairingProtectionLevel.EncryptionAndAuthentication).AsTask(cancellationToken);
+                    if (result.Status is not (DevicePairingResultStatus.Paired or DevicePairingResultStatus.AlreadyPaired))
+                        throw new InvalidOperationException($"Bluetooth pairing failed ({result.Status}). Check the PIN and try again.");
+                }
+                finally
+                {
+                    custom.PairingRequested -= onPairing;
+                }
+            }
+        }
+#endif
+
+        private static async Task AuthenticateAsync(WireCharacteristic command, CancellationToken cancellationToken)
+        {
+            // The protected read proves the current connection is encrypted before sending any credentials.
+            for (int k = 0; ; k++)
+            {
+                try
+                {
+                    var data = await ReadCharacteristicAsync(command, cancellationToken);
+                    if (data is [ProtocolVersion])
+                        return;
+                }
+                catch (CharacteristicReadException) when (k < 29)
+                {
+                    // Some platforms return the first protected read before the OS pairing prompt finishes.
+                }
+
+                if (k >= 29)
+                    throw new InvalidOperationException("Bluetooth authentication failed. Check the PIN and reconnect.");
+
+                await Task.Delay(1000, cancellationToken);
+            }
+        }
+
+        private static async Task WriteCredentialsAsync(WireCharacteristic command, byte[] network, byte[] password,
+                uint replacement, CancellationToken cancellationToken)
+        {
+            var payload = new byte[HeaderSize + network.Length + password.Length];
+            payload[0] = ProtocolVersion;
+            payload[1] = (byte)network.Length;
+            payload[2] = (byte)password.Length;
+            BinaryPrimitives.WriteUInt32LittleEndian(payload.AsSpan(3), replacement);
+            network.CopyTo(payload, HeaderSize);
+            password.CopyTo(payload, HeaderSize + network.Length);
+            try
+            {
+#if !WINDOWS
+                command.WriteType = CharacteristicWriteType.WithResponse;
+#endif
+                for (int k = 0; k < payload.Length; k += FragmentDataSize)
+                {
+                    var length = Math.Min(FragmentDataSize, payload.Length - k);
+                    var chunk = new byte[1 + length];
+                    chunk[0] = (byte)k;
+                    Array.Copy(payload, k, chunk, 1, length);
+                    try
+                    {
+#if WINDOWS
+                        var result = await command.WriteValueWithResultAsync(CryptographicBuffer.CreateFromByteArray(chunk),
+                                GattWriteOption.WriteWithResponse).AsTask(cancellationToken);
+                        if (result.Status != GattCommunicationStatus.Success)
+                            throw new InvalidOperationException($"Bluetooth write failed ({result.Status}, ATT error {result.ProtocolError}).");
+#else
+                        var resultCode = await command.WriteAsync(chunk, cancellationToken);
+                        if (resultCode != 0)
+                            throw new InvalidOperationException($"Bluetooth write failed (GATT status {resultCode}).");
+#endif
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(chunk);
+                    }
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(payload);
+            }
+        }
+
+        private static async Task<byte[]> ReadCharacteristicAsync(WireCharacteristic characteristic,
+                CancellationToken cancellationToken, bool requireSuccess = false)
+        {
+#if WINDOWS
+            var read = await characteristic.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask(cancellationToken);
+            if (requireSuccess && read.Status != GattCommunicationStatus.Success)
+                throw new InvalidOperationException($"Bluetooth status read failed ({read.Status}, ATT error {read.ProtocolError}).");
+
+            return read.Status == GattCommunicationStatus.Success ? read.Value.ToArray() : null;
+#else
+            var (data, resultCode) = await characteristic.ReadAsync(cancellationToken);
+            if (requireSuccess && resultCode != 0)
+                throw new InvalidOperationException($"Bluetooth status read failed (GATT status {resultCode}).");
+
+            return resultCode == 0 ? data : null;
+#endif
+        }
+
+        private static async Task<(bool Configured, WifiSetupResult Result)> ReadStateAsync(WireCharacteristic status,
+                CancellationToken cancellationToken)
+        {
+            var data = await ReadCharacteristicAsync(status, cancellationToken, requireSuccess: true);
+            if (data is not [ProtocolVersion, <= 1, <= (byte)WifiSetupResult.STORAGE_FAILED])
+                throw new InvalidOperationException("The device replied with an unsupported Wi-Fi setup status.");
+
+            return (data[1] != 0, (WifiSetupResult)data[2]);
+        }
+    }
+}

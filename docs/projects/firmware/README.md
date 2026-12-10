@@ -11,10 +11,24 @@ Use the [board selector](../../../smart-relay-esp32/components/iot_services/incl
 ## Startup and control
 
 1. [`app_main`](../../../smart-relay-esp32/main/src/main.cpp) checks OTA image state. The diagnostic hook currently returns success without exercising the hardware.
-2. [`startup_plugin`](../../../smart-relay-esp32/main/src/startup.cpp) initializes the I²C bus, ADC, NVS, RTC, and I/O services. [`comm_plugin`](../../../smart-relay-esp32/main/src/comm.cpp) starts Wi-Fi and builds the device UID from the `R1` prefix and the station MAC address.
+2. [`startup_plugin`](../../../smart-relay-esp32/main/src/startup.cpp) initializes the I²C bus, ADC, NVS, RTC, and I/O services. [`comm_plugin`](../../../smart-relay-esp32/main/src/comm.cpp) builds the device UID from the `R1` prefix and the station MAC address. The firmware starts BLE before Wi-Fi and uses the stored profile if one exists.
 3. The DIP switch selects the device's role. If the logical digital input specified by `CONFIG_MAIN_MQTT_BROKER_DIN_CONF_CHANNEL` reads high, `app_main` starts embedded Mosquitto and the UDP discovery server. The device uses its local broker. Otherwise, `app_main` broadcasts for the main device and retries discovery on errors. After a valid reply, it starts the MQTT client with the advertised IPv4 address and TCP port.
 4. [`control_plugin`](../../../smart-relay-esp32/main/src/control.cpp) loads stored settings, subscribes to MQTT commands and device telemetry, and starts the control task. [`ctrl_service.cpp`](../../../smart-relay-esp32/components/iot_services/src/ctrl_service.cpp) applies rules, programs, overrides, and port timing.
-5. `app_main` initializes the NimBLE peripheral and runs the periodic telemetry loop. The RTC refresh hook exists, but network time synchronization is still a stub.
+5. The network task runs the periodic telemetry loop. The RTC refresh hook exists, but network time synchronization is still a stub. BLE remains available for setup while Wi-Fi connects, during broker discovery and while the board is online.
+
+## Wi-Fi provisioning
+
+A board without a saved profile leaves Wi-Fi and MQTT off. The provisioning service accepts credentials on an authenticated LE Secure Connections link. It tests the candidate in RAM and commits one NVS profile after it obtains IPv4. A failure restores the last saved Wi-Fi settings or stops the station. A successful update restarts the board so it starts its broker role or discovers its broker on the new network.
+
+The first successful profile includes a new Bluetooth PIN and a new BLE identity address. The advertised UID stays the same. The firmware removes the bonds made before the first profile is saved. Subsequent clients can pair using the new PIN. BLE OTA writes also require authenticated encryption.
+
+| GATT attribute | Version 1 format |
+| --- | --- |
+| Service | `fc5820b0-0d4a-4873-9022-1de995f67110` |
+| Command | `fc5820b0-0d4a-4873-9022-1de995f67111`. An authenticated read returns version byte `1`. Each write has a one-byte offset followed by 1–19 bytes of the frame. Offset zero starts a new frame. |
+| Status | `fc5820b0-0d4a-4873-9022-1de995f67112`. Three bytes carry version, configured flag and result. Result values are `0` ready, `1` applying, `2` saved, `3` Wi-Fi failed and `4` storage failed. |
+
+The command frame contains the version byte, SSID byte length, password byte length, four-byte little-endian replacement PIN, then the SSID and password in UTF-8. Send 1–32 SSID bytes, and either zero password bytes for an open network, 8–63 password bytes, or 64 hexadecimal digits. Send `0xffffffff` as the replacement PIN when updating an already configured board. Read the status characteristic for the result of the Wi-Fi attempt.
 
 ## Source map
 

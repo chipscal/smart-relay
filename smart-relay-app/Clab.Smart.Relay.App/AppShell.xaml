@@ -26,4 +26,9 @@
         ContentTemplate="{DataTemplate local:DevicePage}"
         Route="DevicePage" />
 
+    <ShellContent Shell.NavBarIsVisible="True"
+        Title="Wi-Fi setup"
+        ContentTemplate="{DataTemplate local:WifiSetupPage}"
+        Route="WifiSetupPage" />
+
 </Shell>

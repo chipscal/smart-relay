@@ -22,6 +22,7 @@ namespace Clab.Smart.Relay.App
         private readonly SemaphoreSlim                         _sessionOperations = new(1, 1);
         private readonly object                                _sessionLock       = new();
         private readonly ConcurrentDictionary<string, Device>  _knownDevices      = new();
+        private readonly DeviceHistory                         _deviceHistory     = new(logger);
 
         private MQTTClient          _mqttClient;
         private BrokerInfo          _broker;
@@ -49,6 +50,12 @@ namespace Clab.Smart.Relay.App
         }
 
         internal bool CanOpenDevice(Device device)
+        {
+            lock (_sessionLock)
+                return CanViewDevice(device) && device.LastTelemetryTimestamp >= _connectedAt;
+        }
+
+        internal bool CanViewDevice(Device device)
         {
             lock (_sessionLock)
                 return _connectionState == MqttConnectionState.CONNECTED &&
@@ -105,6 +112,18 @@ namespace Clab.Smart.Relay.App
 
                     await client.SubscribeAsync(string.Format(Device.BaseTopicFormat, "#"),
                             (topic, payload) => DiscoveredDeviceAsync(client, topic, payload));
+                    foreach (var record in await Task.Run(() => _deviceHistory.Load(broker)))
+                    {
+                        if (!DeviceTopic.IsMatch(string.Format(Device.TelemTopicFormat, record.DeviceUID)))
+                            continue;
+
+                        var device = new Device(record.DeviceUID, client);
+                        device.RestoreObservation(record);
+                        device.OnTelemetryUpdate += OnDeviceUpdated;
+                        _knownDevices[device.DeviceUID] = device;
+                        await device.EnableSelfRefresh();
+                    }
+
                     await client.StartAsync();
                     if (await firstConnection.Task.WaitAsync(FirstConnectionTimeout))
                         return true;
@@ -209,8 +228,14 @@ namespace Clab.Smart.Relay.App
         {
             var device = (Device)sender;
             lock (_sessionLock)
+            {
                 if (!_knownDevices.TryGetValue(device.DeviceUID, out var currentDevice) || currentDevice != device)
                     return;
+
+                var record = device.CaptureObservation();
+                if (record != null)
+                    _deviceHistory.Save(_broker, record);
+            }
 
             DevicesChanged?.Invoke(this, EventArgs.Empty);
         }

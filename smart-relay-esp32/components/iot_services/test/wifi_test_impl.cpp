@@ -23,7 +23,10 @@ void wifi_test_impl() {
     TEST_ASSERT(result == ESP_OK);
     ESP_LOGI(TAG, "Storage intialized...");
 
-    result = clab::iot_services::wifi_init();
+    const uint8_t test_ssid[] = "smart-relay-station-test";
+    const uint8_t empty_password[] = {0};
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, clab::iot_services::wifi_init(test_ssid, 0, empty_password, 0));
+    result = clab::iot_services::wifi_init(test_ssid, sizeof(test_ssid) - 1, empty_password, 0);
     TEST_ASSERT(result == ESP_OK);
     ESP_LOGI(TAG, "Wifi intialized...");
 

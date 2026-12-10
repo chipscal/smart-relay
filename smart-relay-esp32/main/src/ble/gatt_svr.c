@@ -82,15 +82,17 @@ const struct ble_gatt_svc_def gatt_svr_svcs[] = {
                     // characteristic: OTA control
                     .uuid = &gatt_svr_chr_ota_control_uuid.u,
                     .access_cb = gatt_svr_chr_ota_control_cb,
-                    .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE |
-                             BLE_GATT_CHR_F_NOTIFY,
+                    .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY |
+                             BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN,
+                    .min_key_size = 16,
                     .val_handle = &ota_control_val_handle,
                 },
                 {
                     // characteristic: OTA data
                     .uuid = &gatt_svr_chr_ota_data_uuid.u,
                     .access_cb = gatt_svr_chr_ota_data_cb,
-                    .flags = BLE_GATT_CHR_F_WRITE,
+                    .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN,
+                    .min_key_size = 16,
                     .val_handle = &ota_data_val_handle,
                 },
                 {
