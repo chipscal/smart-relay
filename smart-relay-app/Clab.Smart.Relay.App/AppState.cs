@@ -14,6 +14,14 @@ namespace Clab.Smart.Relay.App
         RECONNECTING
     }
 
+    internal enum IndexedSaveResult
+    {
+        SAVED,
+        SLOT_CHANGED,
+        SLOT_UNCONFIRMED,
+        SAVE_UNCONFIRMED
+    }
+
     public class AppState(ILogger<AppState> logger)
     {
         private static readonly TimeSpan FirstConnectionTimeout = TimeSpan.FromSeconds(10);
@@ -75,6 +83,27 @@ namespace Clab.Smart.Relay.App
             lock (_sessionLock)
                 return deviceUID != null && _knownDevices.TryGetValue(deviceUID, out var device) && CanOpenDevice(device)
                         ? device.GetChannels() : null;
+        }
+
+        internal async Task<IndexedSaveResult> SaveIndexedPropertyAsync(Device device, DeviceTags slot, string original,
+                string desired, CancellationToken cancellationToken)
+        {
+            var result = await device.QueryPropertyAsync(slot, cancellationToken);
+            if (result == PropertyQueryResult.UNCONFIRMED || cancellationToken.IsCancellationRequested || !CanOpenDevice(device))
+                return IndexedSaveResult.SLOT_UNCONFIRMED;
+
+            var current = result == PropertyQueryResult.VALUE
+                    ? device.GetSnapshot().Properties.FirstOrDefault(property => property.Tag == slot)?.Value
+                    : null;
+            if (current == desired)
+                return IndexedSaveResult.SAVED;
+
+            var slotMatches = original == null ? result == PropertyQueryResult.NOT_FOUND : current == original;
+            if (!slotMatches)
+                return IndexedSaveResult.SLOT_CHANGED;
+
+            return await device.TrySetPropertyAsync(slot, desired, cancellationToken)
+                    ? IndexedSaveResult.SAVED : IndexedSaveResult.SAVE_UNCONFIRMED;
         }
 
         public async Task<bool> MqttConnectAsync(BrokerInfo broker, string username, string password)

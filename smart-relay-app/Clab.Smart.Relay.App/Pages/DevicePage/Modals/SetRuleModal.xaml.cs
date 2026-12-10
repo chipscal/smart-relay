@@ -178,43 +178,23 @@ namespace Clab.Smart.Relay.App
             using var cancellation = new CancellationTokenSource();
             _saveCancellation = cancellation;
             RefreshChannels();
-            ShowSaveStatus("Checking the rule slot…");
+            ShowSaveStatus("Checking the slot and waiting for device confirmation…");
             try
             {
-                var result = await _device.QueryPropertyAsync(_slot, cancellation.Token);
-                if (!_isVisible || cancellation.IsCancellationRequested)
-                    return;
-                if (result == PropertyQueryResult.UNCONFIRMED || !_appState.CanOpenDevice(_device))
-                {
-                    ShowSaveStatus("The relay did not confirm the rule slot. Try again.");
-                    return;
-                }
-
-                var current = result == PropertyQueryResult.VALUE
-                        ? _device.GetSnapshot().Properties.FirstOrDefault(property => property.Tag == _slot)?.Value
-                        : null;
-                if (current == desired)
-                {
-                    await Navigation.PopModalAsync();
-                    return;
-                }
-
-                var slotMatches = _originalValue == null ? result == PropertyQueryResult.NOT_FOUND : current == _originalValue;
-                if (!slotMatches)
-                {
-                    ShowSaveStatus("This rule slot changed. Cancel and reopen it to see the current rule.");
-                    return;
-                }
-
-                ShowSaveStatus("Waiting for device confirmation…");
-                var confirmed = await _device.TrySetPropertyAsync(_slot, desired, cancellation.Token);
+                var result = await _appState.SaveIndexedPropertyAsync(_device, _slot, _originalValue,
+                        desired, cancellation.Token);
                 if (!_isVisible || cancellation.IsCancellationRequested)
                     return;
 
-                if (confirmed)
+                if (result == IndexedSaveResult.SAVED)
                     await Navigation.PopModalAsync();
                 else
-                    ShowSaveStatus("The relay did not confirm the save. Check the connection and try again.");
+                    ShowSaveStatus(result switch
+                    {
+                        IndexedSaveResult.SLOT_CHANGED => "This rule slot changed. Cancel and reopen it to see the current rule.",
+                        IndexedSaveResult.SLOT_UNCONFIRMED => "The relay did not confirm the rule slot. Try again.",
+                        _ => "The relay did not confirm the save. Check the connection and try again."
+                    });
             }
             finally
             {

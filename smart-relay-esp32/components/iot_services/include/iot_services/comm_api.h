@@ -431,6 +431,10 @@ namespace clab::iot_services
         }
     };
 
+    // Four 32-bit decimal fields and up to 64 output aliases, with delimiters.
+    inline constexpr size_t PROGRAM_TEXT_MAX_SIZE = 320;
+    inline constexpr size_t PROGRAM_BASE64_MAX_SIZE = 4 * ((PROGRAM_TEXT_MAX_SIZE + 2) / 3);
+
     /// @brief Device program definition.
     struct dev_program_t {
         /// @brief Active latch definition.
@@ -488,7 +492,7 @@ namespace clab::iot_services
         /// @param program "{<start_ts>,<end_ts>,<duration>,<idle>}[<port0_type><port0_index>, ... ,<portK_type><portK_index>]" 
         /// (e.g. "{1744047771,1751305371,14400,72000}[r0,l0]")
         /// @return ESP_OK on success.
-        esp_err_t parse_from(const char *program);
+        esp_err_t parse_from(std::string_view program);
     };
 
 

@@ -153,22 +153,19 @@ namespace clab::iot_services {
         }
 
         // --------------------- programs:
+        uint8_t encoded_program[PROGRAM_BASE64_MAX_SIZE];
+        uint8_t decoded_program[PROGRAM_TEXT_MAX_SIZE];
         for (int k = 0; k < programs.size(); k++) {
             char key_buf[8];
             snprintf(key_buf, 8, "prog%d", k);
 
             programs[k] = clab::iot_services::dev_program_t();
            
-            if (init_from_storage && clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, key_buf, (char *)buffer, sizeof(buffer), &out_size) == ESP_OK) {
-                ESP_LOGI(TAG, "Founded setting \"%s\":%.*s - size: %u", key_buf, out_size, buffer, out_size);
-
-                if (mbedtls_base64_decode(prop_value_buffer, sizeof(prop_value_buffer) - 1, &prop_size, buffer, out_size) == 0) {
-                    prop_value_buffer[prop_size] = '\0';
-                    if (programs[k].parse_from((char *)prop_value_buffer) != ESP_OK) {
-                        ESP_LOGE(TAG, "Deserialization error! Ignoring...");
-                        memset(&(programs[k]), 0, sizeof(clab::iot_services::dev_program_t));
-                    }
-                }
+            if (init_from_storage && storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, key_buf,
+                    reinterpret_cast<char *>(encoded_program), sizeof(encoded_program), &out_size) == ESP_OK) {
+                if (mbedtls_base64_decode(decoded_program, sizeof(decoded_program), &prop_size, encoded_program, out_size) != 0 ||
+                        programs[k].parse_from(std::string_view(reinterpret_cast<const char *>(decoded_program), prop_size)) != ESP_OK)
+                    ESP_LOGW(TAG, "Ignoring invalid stored program %d", k);
             }
         }
 
@@ -417,6 +414,16 @@ namespace clab::iot_services {
         return ESP_OK;
     }
 
+
+    esp_err_t ctrl_program_set(size_t idx, const dev_program_t &program) {
+        if (idx >= programs.size())
+            return ESP_ERR_INVALID_ARG;
+
+        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        programs[idx] = program;
+        xSemaphoreGive(ctrl_mutex);
+        return ESP_OK;
+    }
 
     esp_err_t ctrl_port_loop(uint32_t actual_ts, dev_status_t &status, des_status_t &des_status, 
             des_status_t *out_logic, bool output_enabled) {

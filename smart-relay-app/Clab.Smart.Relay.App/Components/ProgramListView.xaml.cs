@@ -52,11 +52,19 @@ public partial class ProgramListView : ContentView
         set => SetValue(OnAddProgramClickedProperty, value);
     }
 
+    internal Func<DeviceProgramInfo, Task> OnEditProgramClicked { get; set; }
+
 
     private async void AddProgramClicked(object sender, EventArgs e)
     {
         if (OnAddProgramClicked != null)
             await OnAddProgramClicked.Invoke();
+    }
+
+    private async void EditProgramClicked(object sender, EventArgs e)
+    {
+        if (OnEditProgramClicked != null && sender is Button { CommandParameter: DeviceProgramInfo program })
+            await OnEditProgramClicked(program);
     }
 
 }
