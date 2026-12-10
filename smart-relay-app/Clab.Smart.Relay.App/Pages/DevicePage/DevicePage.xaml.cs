@@ -19,7 +19,7 @@ namespace Clab.Smart.Relay.App
         private bool                    _isScanning;
         private bool                    _useWideLayout;
         private bool                    _isEditingProperty;
-        private bool                    _isOpeningRule;
+        private bool                    _isOpeningEditor;
 
         private DeviceHeaderView _deviceHeader;
         private Label            _refreshStatus;
@@ -156,7 +156,21 @@ namespace Clab.Smart.Relay.App
                     properties.Where(property => _isConnected && !property.Tag.IsControlProperty() &&
                             (!(property.Tag.IsPulseFilter() || property.Tag.IsOutputDelay()) || device.CanEditTimingProperty(property.Tag))));
             _ruleList.DeviceRules = new ObservableCollection<DeviceRuleInfo>(_isConnected ? BuildRuleRows(device, properties) : []);
+            _programList.DevicePrograms = new ObservableCollection<DeviceProgramInfo>(
+                    _isConnected ? BuildProgramRows(device, properties) : []);
             UpdateRefreshStatus();
+        }
+
+        private static IEnumerable<DeviceProgramInfo> BuildProgramRows(Device device, IEnumerable<DevicePropertySnapshot> properties)
+        {
+            var endSlot = DeviceTags.PROG1 + device.GetProgramSlotCount();
+            foreach (var property in properties.Where(property => property.Tag >= DeviceTags.PROG1 &&
+                    property.Tag < endSlot).OrderBy(property => property.Tag))
+            {
+                var program = DeviceProgram.ParseEncoded(property.Value);
+                if (program != null)
+                    yield return new DeviceProgramInfo { Slot = property.Tag, Program = program, StoredValue = property.Value };
+            }
         }
 
         private static ObservableCollection<DevicePropertyInfo> BuildPropertyRows(string deviceUID,
@@ -288,11 +302,8 @@ namespace Clab.Smart.Relay.App
 
             _ruleList.OnAddRuleClicked = () => OpenRuleEditorAsync(null);
             _ruleList.OnEditRuleClicked = OpenRuleEditorAsync;
-            _programList.OnAddProgramClicked = async () =>
-            {
-                if (_device != null && _appState.CanOpenDevice(_device))
-                    await Navigation.PushModalAsync(new SetProgramModal(_appState) { DeviceUID = _device.DeviceUID });
-            };
+            _programList.OnAddProgramClicked = () => OpenProgramEditorAsync(null);
+            _programList.OnEditProgramClicked = OpenProgramEditorAsync;
 
             if (_useWideLayout)
                 BuildDesktop();
@@ -300,63 +311,89 @@ namespace Clab.Smart.Relay.App
                 BuildMobile();
         }
 
-        private async Task OpenRuleEditorAsync(DeviceRuleInfo existing)
+        private Task OpenRuleEditorAsync(DeviceRuleInfo existing)
+        {
+            return OpenScheduleEditorAsync(DeviceTags.RULE1, existing?.Slot,
+                    (device, slot) => new SetRuleModal(_appState, device, slot, existing));
+        }
+
+        private Task OpenProgramEditorAsync(DeviceProgramInfo existing)
+        {
+            return OpenScheduleEditorAsync(DeviceTags.PROG1, existing?.Slot,
+                    (device, slot) => new SetProgramModal(_appState, device, slot, existing));
+        }
+
+        private async Task OpenScheduleEditorAsync(DeviceTags firstSlot, DeviceTags? selected,
+                Func<Device, DeviceTags, ContentPage> createEditor)
         {
             var device = _device;
-            if (_isOpeningRule || _isEditingProperty || !_isVisible || device == null || !_appState.CanOpenDevice(device))
+            if (_isOpeningEditor || _isEditingProperty || !_isVisible || device == null || !_appState.CanOpenDevice(device))
                 return;
 
+            var isProgram = firstSlot == DeviceTags.PROG1;
+            var title = isProgram ? "Programs" : "Rules";
+            var limitsTag = isProgram ? DeviceTags.PROGRAM_LIMITS : DeviceTags.RULE_LIMITS;
             var cancellationToken = _deviceWork.Token;
-            _isOpeningRule = true;
+            _isOpeningEditor = true;
             try
             {
-                if (!device.GetRuleLimits().Conditions.HasValue)
-                    await device.TryQueryProperty(DeviceTags.RULE_LIMITS, cancellationToken);
+                if (!GetReportedSlotCount().HasValue)
+                    await device.TryQueryProperty(limitsTag, cancellationToken);
 
                 if (cancellationToken.IsCancellationRequested || !_appState.CanOpenDevice(device))
                     return;
 
-                var (slotCount, conditionCount) = device.GetRuleLimits();
-                if (!conditionCount.HasValue)
+                var slotCount = GetReportedSlotCount();
+                if (!slotCount.HasValue)
                 {
-                    await DisplayAlertAsync("Rules", "The relay must report its rule limits before rules can be saved.", "Close");
+                    await DisplayAlertAsync(title, "The relay must report its slot limits before changes can be saved.", "Close");
                     return;
                 }
 
-                if (existing != null)
+                if (selected is DeviceTags existingSlot)
                 {
-                    if (existing.Slot >= DeviceTags.RULE1 + slotCount)
+                    if (existingSlot < firstSlot || existingSlot >= firstSlot + slotCount.Value)
                         return;
 
-                    await Navigation.PushModalAsync(new SetRuleModal(_appState, device, existing.Slot, existing));
+                    await Navigation.PushModalAsync(createEditor(device, existingSlot));
                     return;
                 }
 
-                for (int k = 0; k < slotCount; k++)
+                for (int k = 0; k < slotCount.Value; k++)
                 {
-                    var slot = DeviceTags.RULE1 + k;
+                    var slot = firstSlot + k;
                     var result = await device.QueryPropertyAsync(slot, cancellationToken);
                     if (cancellationToken.IsCancellationRequested || !_appState.CanOpenDevice(device))
                         return;
 
                     if (result == PropertyQueryResult.NOT_FOUND)
                     {
-                        await Navigation.PushModalAsync(new SetRuleModal(_appState, device, slot, null));
+                        await Navigation.PushModalAsync(createEditor(device, slot));
                         return;
                     }
 
                     if (result == PropertyQueryResult.UNCONFIRMED)
                     {
-                        await DisplayAlertAsync("Rules", "The relay did not confirm an available slot. Try again.", "Close");
+                        await DisplayAlertAsync(title, "The relay did not confirm an available slot. Try again.", "Close");
                         return;
                     }
                 }
 
-                await DisplayAlertAsync("Rules", "All rule slots on this relay are in use.", "Close");
+                var message = slotCount.Value == 0 ? "This relay reports no program slots." : "All slots are in use.";
+                await DisplayAlertAsync(title, message, "Close");
             }
             finally
             {
-                _isOpeningRule = false;
+                _isOpeningEditor = false;
+            }
+
+            int? GetReportedSlotCount()
+            {
+                if (isProgram)
+                    return device.GetReportedProgramSlotCount();
+
+                var (slots, conditions) = device.GetRuleLimits();
+                return conditions.HasValue ? slots : null;
             }
         }
 
@@ -364,7 +401,7 @@ namespace Clab.Smart.Relay.App
         {
             var device = _device;
             var tag = property.DeviceProperty.Tag;
-            if (_isEditingProperty || _isOpeningRule || !_isVisible || device == null || device != FindCurrentDevice() ||
+            if (_isEditingProperty || _isOpeningEditor || !_isVisible || device == null || device != FindCurrentDevice() ||
                     !_appState.CanOpenDevice(device) ||
                     device.DeviceUID != property.DeviceUID || (tag != DeviceTags.OVERRIDE && !device.CanEditTimingProperty(tag)))
                 return;

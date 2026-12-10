@@ -4,9 +4,11 @@ namespace Clab.Smart.Relay.App
     {
         private readonly AppState _appState;
         private readonly TaskCompletionSource<DeviceTags> _completion;
+        private DeviceTags? _selectedOutput;
         private bool _isVisible;
 
         public string DeviceUID { get; init; }
+        internal IReadOnlyCollection<DeviceTags> ExcludedOutputs { get; init; } = [];
 
         public AddOutputModal(AppState appState, TaskCompletionSource<DeviceTags> completion)
         {
@@ -30,7 +32,10 @@ namespace Clab.Smart.Relay.App
             _isVisible = false;
             _appState.DevicesChanged -= OnDevicesChanged;
             _appState.MqttConnectionChanged -= OnDevicesChanged;
-            _completion.TrySetCanceled();
+            if (_selectedOutput is DeviceTags output)
+                _completion.TrySetResult(output);
+            else
+                _completion.TrySetCanceled();
             base.OnDisappearing();
         }
 
@@ -44,10 +49,11 @@ namespace Clab.Smart.Relay.App
             if (!_isVisible)
                 return;
 
-            var channels = _appState.GetDeviceChannels(DeviceUID);
-            ChannelPicker.UpdateOptions(OutputPicker, channels?.Outputs ?? [], OutputPicker.SelectedItem);
+            var channels = _appState.GetLiveDeviceChannels(DeviceUID);
+            var options = channels?.Outputs.Where(output => !ExcludedOutputs.Contains(output)).ToArray() ?? [];
+            ChannelPicker.UpdateOptions(OutputPicker, options, OutputPicker.SelectedItem);
             OutputPicker.IsEnabled = OutputPicker.Items.Count > 0;
-            ChannelStatus.Text = channels == null ? "Waiting for device telemetry." : "This device reports no outputs.";
+            ChannelStatus.Text = channels == null ? "Waiting for device telemetry." : "No additional outputs are available.";
             ChannelStatus.IsVisible = !OutputPicker.IsEnabled;
             OnOutputChanged(this, EventArgs.Empty);
         }
@@ -60,21 +66,23 @@ namespace Clab.Smart.Relay.App
 
         private async void OnCancelClicked(object sender, EventArgs e)
         {
-            _completion.TrySetCanceled();
             await Navigation.PopModalAsync();
         }
 
         private async void OnSaveClicked(object sender, EventArgs e)
         {
+            if (_selectedOutput.HasValue)
+                return;
+
             if (OutputPicker.SelectedItem is not DeviceTags output ||
-                    _appState.GetDeviceChannels(DeviceUID)?.Outputs.Contains(output) != true)
+                    ExcludedOutputs.Contains(output) || _appState.GetLiveDeviceChannels(DeviceUID)?.Outputs.Contains(output) != true)
             {
                 RefreshChannels();
                 return;
             }
 
-            if (_completion.TrySetResult(output))
-                await Navigation.PopModalAsync();
+            _selectedOutput = output;
+            await Navigation.PopModalAsync();
         }
     }
 }

@@ -63,6 +63,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
     private Task _selfRefreshSubscriptions;
     private long _lastTelemetryTimestamp;
     private DateTimeOffset? _lastSeen;
+    private DateTimeOffset? _telemetryClock;
     private DevicePropertySnapshot[] _restoredTelemetry;
 
     internal long LastTelemetryTimestamp => Volatile.Read(ref _lastTelemetryTimestamp);
@@ -72,6 +73,15 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         {
             lock (_stateLock)
                 return _lastSeen;
+        }
+    }
+
+    internal DateTimeOffset? TelemetryClock
+    {
+        get
+        {
+            lock (_stateLock)
+                return _telemetryClock;
         }
     }
 
@@ -252,6 +262,11 @@ public class Device(string deviceUID, MQTTClient mqttClient)
 
     internal int GetProgramSlotCount()
     {
+        return GetReportedProgramSlotCount() ?? (DeviceTags.PROG32 - DeviceTags.PROG1 + 1);
+    }
+
+    internal int? GetReportedProgramSlotCount()
+    {
         var maxSlots = DeviceTags.PROG32 - DeviceTags.PROG1 + 1;
         lock (_stateLock)
         {
@@ -261,7 +276,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
                     limit[0] <= maxSlots)
                 return limit[0];
 
-            return maxSlots;
+            return null;
         }
     }
 
@@ -585,6 +600,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         }
 
         _restoredTelemetry = null;
+        _telemetryClock = publishDate;
         _lastSeen = DateTimeOffset.UtcNow;
         Volatile.Write(ref _lastTelemetryTimestamp, Stopwatch.GetTimestamp());
     }

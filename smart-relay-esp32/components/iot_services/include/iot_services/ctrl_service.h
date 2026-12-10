@@ -46,6 +46,9 @@ namespace clab::iot_services {
     esp_err_t        ctrl_rule_set(size_t idx, clab::iot_services::combined_rule_t
             <CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE> &rule);
 
+    /// @brief Replace the active program in the given slot while holding the control lock.
+    esp_err_t        ctrl_program_set(size_t idx, const dev_program_t &program);
+
     /// @brief Evaluates rules using provided payload
     /// @param sender of the device status
     /// @param payload device status payload

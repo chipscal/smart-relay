@@ -6,12 +6,16 @@ namespace Clab.Smart.Relay.App.Common;
 
 public class DeviceProgramInfo
 {
-    public int Index { get; set; }
-    public DateTime Start { get; set; }
-    public DateTime End { get; set; }
-    public TimeSpan Duration { get; set; }
-    public TimeSpan Idle { get; set; }
+    internal DeviceTags    Slot        { get; init; }
+    internal DeviceProgram Program     { get; init; }
+    internal string        StoredValue { get; init; }
 
+    public int    Index    => Slot - DeviceTags.PROG1 + 1;
+    public string Start    => $"Start: {Program.LocalStart:G}";
+    public string End      => $"End: {Program.LocalEnd:G}";
+    public string Timing   => Program.Idle == 0 ? $"Run once for {Program.Duration} s" :
+            $"Active {Program.Duration} s · Idle {Program.Idle} s";
+    public string Outputs  => string.Join(", ", Program.Outputs.Select(HumanInteractions.ConvertTagToHuman));
 }
 
 public class DevicePropertyInfo

@@ -16,62 +16,25 @@
               MinimumHeightRequest="{Binding Source={Reference EditorViewport}, Path=Height}">
             <VerticalStackLayout
                                  Style="{OnIdiom Phone={StaticResource DeviceEditorLayout}, Default={StaticResource AdaptiveDeviceEditorLayout}}">
-                <app:DeviceHeaderView 
-                    Title="{Binding DeviceUID}" Model="SMART R1"/>
-                
-                <Label 
-                    Text="Start date:" 
-                    FontSize="18"
-                    Margin="15,0,10,0"
-                    HorizontalOptions="Start" 
-                    VerticalOptions="Center" />
-                
-                <DatePicker MinimumDate="{Binding MinDate}"
-                    MaximumDate="{Binding MaxDate}"
-                    Date="{Binding StartDate}" 
-                    Margin="10,0" 
-                    FontSize="{OnIdiom Phone=20, Tablet=22, Desktop=22}"
-                    HorizontalOptions="End" />
+                <app:DeviceHeaderView Title="{Binding EditorTitle}" Model="{Binding DeviceUID}" />
+                <Label x:Name="ClockLabel" Margin="10,0" />
 
-                <Label 
-                    Text="End date:" 
-                    FontSize="18"
-                    Margin="15,0,10,0"
-                    HorizontalOptions="Start" 
-                    VerticalOptions="Center" />
-                
-                <DatePicker MinimumDate="{Binding StartDate}"
-                    MaximumDate="{Binding MaxDate}"
-                    Date="{Binding EndDate}" 
-                    Margin="10,0" 
-                    FontSize="{OnIdiom Phone=20, Tablet=22, Desktop=22}"
-                    HorizontalOptions="End" />
-
-                <Label 
-                    Text="Start time:" 
-                    FontSize="18"
-                    Margin="15,0,10,0"
-                    HorizontalOptions="Start" 
-                    VerticalOptions="Center" />
-
-                <TimePicker Time="{Binding StartTime}"
-                    Margin="10,0" 
-                    FontSize="{OnIdiom Phone=20, Tablet=22, Desktop=22}"
-                    HorizontalOptions="End" />
-
-                <Entry 
-                    Text="{Binding Duration}"
-                    Placeholder="Enter duration (seconds)"
-                    Keyboard="Numeric"
-                    FontSize="18" 
-                    Margin="10,5"/>
-
-                <Entry 
-                    Text="{Binding Idle}"
-                    Placeholder="Enter idle time (seconds)"
-                    Keyboard="Numeric"
-                    FontSize="18" 
-                    Margin="10,5"/>
+                <VerticalStackLayout x:Name="ScheduleForm" Margin="10,5" Spacing="6">
+                    <Label Text="Start (local time)" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <DatePicker x:Name="StartDatePicker" />
+                        <TimePicker x:Name="StartTimePicker" Grid.Column="1" />
+                    </Grid>
+                    <Label Text="End (local time)" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <DatePicker x:Name="EndDatePicker" />
+                        <TimePicker x:Name="EndTimePicker" Grid.Column="1" />
+                    </Grid>
+                    <Label Text="Active duration (seconds)" />
+                    <Entry x:Name="DurationEntry" Keyboard="Numeric" />
+                    <Label Text="Idle duration (seconds, 0 to run once)" />
+                    <Entry x:Name="IdleEntry" Keyboard="Numeric" />
+                </VerticalStackLayout>
 
                 <Grid ColumnDefinitions="*,*">
                     <Label Grid.Column="0"
@@ -91,6 +54,7 @@
                                 Margin="10,5"
                                 HeightRequest="10"
                                 CornerRadius="20"
+                                x:Name="AddOutputBtn"
                                 Clicked="OnAddOutputClicked">
                         </ImageButton>
 
@@ -99,7 +63,7 @@
                 </Grid>
 
                 <Label x:Name="ChannelStatus" Margin="10,0" IsVisible="False" />
-                <VerticalStackLayout BindableLayout.ItemsSource="{Binding ActiveOutputs}" Margin="10,5">
+                <VerticalStackLayout x:Name="OutputList" BindableLayout.ItemsSource="{Binding ActiveOutputs}" Margin="10,5">
                     <BindableLayout.ItemTemplate>
                         <DataTemplate>
                             <Border Padding="10"
@@ -123,8 +87,9 @@
                     </BindableLayout.ItemTemplate>
                 </VerticalStackLayout>
 
-                <Grid 
-                    RowDefinitions="*,*" ColumnDefinitions="*,0.5*,*">
+                <Label x:Name="SaveStatus" Margin="10,0" IsVisible="False" />
+
+                <Grid RowDefinitions="*,*" ColumnDefinitions="*,0.5*,*">
                     <Button Grid.Column="{OnIdiom Phone=0, Tablet=0, Desktop=0}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
                         Grid.Row="{OnIdiom Phone=0, Tablet=0, Desktop=0}"
                         x:Name="CancelBtn"
@@ -134,7 +99,7 @@
                         Clicked="OnCancelClicked"
                         HorizontalOptions="Fill" />
 
-                    <Button Grid.Column="{OnIdiom Phone=0, Tablet=3, Desktop=3}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
+                    <Button Grid.Column="{OnIdiom Phone=0, Tablet=2, Desktop=2}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
                         Grid.Row="{OnIdiom Phone=1, Tablet=0, Desktop=0}"
                         x:Name="SaveBtn"
                         Text="Save" 

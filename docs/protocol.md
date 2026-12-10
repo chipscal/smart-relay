@@ -62,6 +62,7 @@ An accepted write applies the decoded value, stores the original MQTT payload in
 | `over` | Two little-endian `uint32` override masks, latch first and relay second. A set bit requests that its output turn on. A cleared bit releases the manual request for that output. |
 | `pf{index}` | A little-endian `uint16` pulse filter delay in milliseconds. |
 | `rule{index}` | Combined rule text with semicolon-separated condition slots inside braces, followed by an output port such as `r0`. A condition has the form `<port>[<index>]<operator><value>,<target-uid>`. |
+| `prog{index}` | Program text `{start,end,duration,idle}[outputs]`. Output aliases are comma-separated, for example `[r0,l0]`. |
 
 The read-only `rule_limits` property returns two Base64-encoded bytes. The first is the number of rule slots and the second is the number of condition slots per rule. The reference firmware defaults to eight rules and four conditions per rule. Rule indices are zero-based. With eight slots, `rule0` through `rule7` are valid. A query for an out-of-range slot or an unused slot returns `nack`. If older firmware returns no limits, the app continues to probe its 32 known rule aliases.
 
@@ -79,6 +80,8 @@ The app publishes timing property edits on the current MQTT connection and waits
 
 The override editor reads the applied masks before enabling changes and waits for a matching `/value` when saving. It displays the masks separately from the reported output state in telemetry. An output can stay on after the override is released if a rule or program still requests it.
 
-The firmware loads `prog{index}` records from NVS and evaluates them in the control loop. The current `/desired` handler has no `prog` write branch. See [the property handler](../smart-relay-esp32/main/src/control.cpp), [the control service](../smart-relay-esp32/components/iot_services/src/ctrl_service.cpp), and [firmware formats](../smart-relay-esp32/components/iot_services/include/iot_services/comm_api.h).
+The app checks the program slot before publishing to `/desired`. The firmware accepts a supported slot, an end after start, a positive duration, and at least one output supported by the board. It stores the Base64 payload in NVS, applies the program, and sends the applied value on `/value`. It loads stored programs into the control loop at startup. See [the property handler](../smart-relay-esp32/main/src/control.cpp), [the control service](../smart-relay-esp32/components/iot_services/src/ctrl_service.cpp), and [firmware formats](../smart-relay-esp32/components/iot_services/include/iot_services/comm_api.h).
 
 Program records contain `{start,end,duration,idle}[outputs]`. Start and end are UTC Unix timestamps. Duration and idle are in seconds. The program can request outputs from start inclusive to end exclusive. It first requests its outputs at start and stops at start plus duration, or at end if end comes first. With zero idle it runs once. With positive idle the cycle repeats every duration plus idle seconds measured from start. The first idle second is exactly at the duration boundary of each cycle. Zero duration never requests an output. I/O delays, rule requests, and overrides still affect the physical output.
+
+The app edits and displays start and end in the current local time zone and converts those times to UTC for the wire. It rejects a newly selected local time that is skipped or occurs twice during a clock change. An unchanged saved time keeps its original UTC timestamp, including seconds.

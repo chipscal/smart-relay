@@ -114,6 +114,15 @@ void comm_api_test_impl() {
     TEST_ASSERT_TRUE(program.is_active_at(UINT32_MAX - 2));
     TEST_ASSERT_FALSE(program.is_active_at(UINT32_MAX - 1));
     TEST_ASSERT_FALSE(program.is_active_at(UINT32_MAX));
+
+    TEST_ASSERT_EQUAL(ESP_OK, program.parse_from("{103,110,3,2}[r31,l31]"));
+    TEST_ASSERT_EQUAL_UINT32(UINT32_C(1) << 31, program.relay_mask);
+    TEST_ASSERT_EQUAL_UINT32(UINT32_C(1) << 31, program.latch_mask);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, program.parse_from("{103x,110,3,2}[r0]"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, program.parse_from("{103,110,3,4294967296}[r0]"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, program.parse_from("{103,110,3,2}[r32]"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, program.parse_from("{103,110,3,2}[r0,]"));
+    TEST_ASSERT_EQUAL_UINT32(UINT32_C(1) << 31, program.relay_mask);
 }
 
 #ifdef __cplusplus

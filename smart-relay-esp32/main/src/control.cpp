@@ -383,6 +383,39 @@ namespace clab::plugins {
             }
             ESP_LOGI(TAG, "Rule %u saved and applied", static_cast<unsigned int>(idx));
             prop_is_ok = true;
+        } else if (alias_string.starts_with(program_prefix)) {
+            size_t idx = 0;
+            if (!try_get_slot(std::string_view(alias_string).substr(program_prefix.size()), CONFIG_IOT_PROGRAM_MAX, idx)) {
+                ESP_LOGW(TAG, "Ignoring property write for an invalid program slot");
+                return;
+            }
+
+            uint8_t decoded_program[clab::iot_services::PROGRAM_TEXT_MAX_SIZE];
+            clab::iot_services::dev_program_t program = {};
+            if (mbedtls_base64_decode(decoded_program, sizeof(decoded_program), &decoded_size,
+                        reinterpret_cast<const unsigned char *>(payload), payload_size) != 0 ||
+                    program.parse_from(std::string_view(reinterpret_cast<const char *>(decoded_program), decoded_size)) != ESP_OK ||
+                    program.start_ts >= program.end_ts || program.duration == 0 || program.is_empty() ||
+                    (static_cast<uint64_t>(program.relay_mask) >> clab::iot_services::io_n_relay) != 0 ||
+                    (static_cast<uint64_t>(program.latch_mask) >> clab::iot_services::io_n_latch) != 0) {
+                ESP_LOGW(TAG, "Invalid program schedule or outputs");
+                return;
+            }
+
+            result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE,
+                    alias_string.c_str(), payload, payload_size);
+            if (result != ESP_OK) {
+                ESP_LOGE(TAG, "Unable to save program: %s", esp_err_to_name(result));
+                return;
+            }
+
+            result = clab::iot_services::ctrl_program_set(idx, program);
+            if (result != ESP_OK) {
+                ESP_LOGE(TAG, "Unable to apply stored program: %s", esp_err_to_name(result));
+                return;
+            }
+            ESP_LOGI(TAG, "Program %u saved and applied", static_cast<unsigned int>(idx));
+            prop_is_ok = true;
         } else if (prop_is_ok) {
             // Save on storage...
             ESP_LOGI(TAG, "Saving data: %.*s, (%d bytes)", payload_size, payload, payload_size);
@@ -459,7 +492,8 @@ namespace clab::plugins {
         else if (cmd_string.compare("query") == 0) {
             do_ack = false;
             size_t out_size = 0;
-            uint8_t property_buffer[clab::iot_services::RULE_BASE64_MAX_SIZE + 1];
+            uint8_t property_buffer[std::max(clab::iot_services::RULE_BASE64_MAX_SIZE,
+                    clab::iot_services::PROGRAM_BASE64_MAX_SIZE) + 1];
 
             bool property_valid = true;
             if (decoded_encoded_size - sizeof(uint32_t) + 1 > sizeof(key_buffer)) {
@@ -491,9 +525,10 @@ namespace clab::plugins {
                             try_get_slot(alias.substr(program_prefix.size()), CONFIG_IOT_PROGRAM_MAX, slot))) {
                     result = clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE,
                             key_buffer, reinterpret_cast<char *>(property_buffer), sizeof(property_buffer), &out_size);
-                    if (alias.starts_with(rule_prefix) && result != ESP_OK && result != ESP_ERR_NVS_NOT_FOUND) {
-                        // The editor treats a negative acknowledgment for a supported rule slot as vacant.
-                        ESP_LOGW(TAG, "Unable to read rule slot: %s", esp_err_to_name(result));
+                    if ((alias.starts_with(rule_prefix) || alias.starts_with(program_prefix)) &&
+                            result != ESP_OK && result != ESP_ERR_NVS_NOT_FOUND) {
+                        // The editors treat a negative acknowledgment for a supported slot as vacant.
+                        ESP_LOGW(TAG, "Unable to read stored slot: %s", esp_err_to_name(result));
                         return;
                     }
                     property_found = result == ESP_OK;

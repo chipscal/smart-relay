@@ -35,64 +35,23 @@
                 <DataTemplate>
                     <Border Padding="10"
                             Margin="5">
-                        <Grid ColumnDefinitions="2*,4*,2*"
-                                RowDefinitions="*,*">
-                            <Border Grid.Column="0"
-                                    Grid.Row="0"
-                                    Grid.RowSpan="2"
-                                    Background="{StaticResource Primary}"
-                                    Stroke="{StaticResource Secondary}"
-                                    WidthRequest="50"
-                                    HeightRequest="50"
-                                    Margin="10"
-                                    HorizontalOptions="Start">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <Border WidthRequest="42" HeightRequest="42" Background="{StaticResource Primary}"
+                                    Stroke="{StaticResource Secondary}" VerticalOptions="Center">
                                 <Border.StrokeShape>
-                                    <RoundRectangle CornerRadius="10"/>
+                                    <RoundRectangle CornerRadius="10" />
                                 </Border.StrokeShape>
-                                <Label
-                                    Text="{Binding Index}"
-                                        Grid.Column="0"
-                                        Grid.Row="0"
-                                        Grid.RowSpan="2"
-                                    HorizontalOptions="Center"
-                                    VerticalOptions="Center"
-                                    FontAttributes="Bold"
-                                    FontSize="{OnIdiom Phone=20, Tablet=24, Desktop=24}"/>
+                                <Label Text="{Binding Index}" FontAttributes="Bold"
+                                       HorizontalOptions="Center" VerticalOptions="Center" />
                             </Border>
-
-                            <Label Grid.Column="1"
-                                    Grid.Row="0"
-                                    Text="{Binding Start}"
-                                    FontSize="{OnIdiom Phone=17, Tablet=20, Desktop=20}"
-                                    HorizontalOptions="Start"
-                                    VerticalOptions="Center"
-                                    FontAutoScalingEnabled="True"/>
-
-                            <Label Grid.Column="1"
-                                    Grid.Row="1"
-                                    Text="{Binding End}"
-                                    FontSize="{OnIdiom Phone=17, Tablet=20, Desktop=20}"
-                                    HorizontalOptions="Start"
-                                    VerticalOptions="Center"
-                                    FontAutoScalingEnabled="True"/>
-
-                            <Label Grid.Column="2"
-                                    Grid.Row="0"
-                                    Text="{Binding Duration}"
-                                    FontSize="{OnIdiom Phone=17, Tablet=20, Desktop=20}"
-                                    FontAttributes="Bold"
-                                    HorizontalOptions="End"
-                                    VerticalOptions="Center"
-                                    FontAutoScalingEnabled="True"/>
-
-                            <Label Grid.Column="2"
-                                    Grid.Row="1"
-                                    Text="{Binding Idle}"
-                                    FontSize="{OnIdiom Phone=17, Tablet=20, Desktop=20}"
-                                    FontAttributes="Bold"
-                                    HorizontalOptions="End"
-                                    VerticalOptions="Center"
-                                    FontAutoScalingEnabled="True"/>
+                            <VerticalStackLayout Grid.Column="1" Spacing="4">
+                                <Label Text="{Binding Start}" />
+                                <Label Text="{Binding End}" />
+                                <Label Text="{Binding Timing}" />
+                                <Label Text="{Binding Outputs}" FontAttributes="Bold" />
+                            </VerticalStackLayout>
+                            <Button Grid.Column="2" Text="Edit" CommandParameter="{Binding .}"
+                                    Clicked="EditProgramClicked" VerticalOptions="Center" />
                         </Grid>
                     </Border>
                 </DataTemplate>
