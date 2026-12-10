@@ -34,7 +34,7 @@
                 <DataTemplate>
                     <Border Padding="10"
                             Margin="5">
-                        <Grid ColumnDefinitions="2*,5*,1*">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                             <Border Grid.Column="0"
                                     Background="{StaticResource Primary}"
                                     Stroke="{StaticResource Secondary}"
@@ -61,13 +61,10 @@
                                     VerticalOptions="Center"
                                     FontAutoScalingEnabled="True"/>
 
-                            <Label Grid.Column="2"
-                                    Text="{Binding Action}"
-                                    FontSize="{OnIdiom Phone=20, Tablet=24, Desktop=24}"
-                                    FontAttributes="Bold"
-                                    HorizontalOptions="End"
-                                    VerticalOptions="Center"
-                                    FontAutoScalingEnabled="True"/>
+                            <VerticalStackLayout Grid.Column="2" Spacing="6" VerticalOptions="Center">
+                                <Label Text="{Binding Action}" FontAttributes="Bold" HorizontalOptions="Center" />
+                                <Button Text="Edit" CommandParameter="{Binding .}" Clicked="EditRuleClicked" />
+                            </VerticalStackLayout>
                         </Grid>
                     </Border>
                 </DataTemplate>

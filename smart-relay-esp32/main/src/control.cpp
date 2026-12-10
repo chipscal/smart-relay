@@ -3,6 +3,7 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "mbedtls/base64.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -361,20 +362,28 @@ namespace clab::plugins {
                 return;
             }
             clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE> received_rule;
-            if (received_rule.parse_from(std::string_view(
-                    reinterpret_cast<const char *>(decoded_buffer), decoded_size)) == ESP_OK) {
-
-                esp_err_t result = clab::iot_services::ctrl_rule_set(idx, received_rule);
-                if (result != ESP_OK) {
-                    ESP_LOGE(TAG, "Unable to set rule!");
-                    return;
-                }
-                prop_is_ok = true;
+            result = received_rule.parse_from(std::string_view(reinterpret_cast<const char *>(decoded_buffer), decoded_size));
+            if (result != ESP_OK) {
+                ESP_LOGW(TAG, "Invalid rule payload: %s", esp_err_to_name(result));
+                return;
             }
 
-        }
+            // Validate and persist the replacement before changing the active rule.
+            result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE,
+                    alias_string.c_str(), payload, payload_size);
+            if (result != ESP_OK) {
+                ESP_LOGE(TAG, "Unable to save rule: %s", esp_err_to_name(result));
+                return;
+            }
 
-        if (prop_is_ok) {
+            result = clab::iot_services::ctrl_rule_set(idx, received_rule);
+            if (result != ESP_OK) {
+                ESP_LOGE(TAG, "Unable to apply stored rule: %s", esp_err_to_name(result));
+                return;
+            }
+            ESP_LOGI(TAG, "Rule %u saved and applied", static_cast<unsigned int>(idx));
+            prop_is_ok = true;
+        } else if (prop_is_ok) {
             // Save on storage...
             ESP_LOGI(TAG, "Saving data: %.*s, (%d bytes)", payload_size, payload, payload_size);
             result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, 
@@ -383,7 +392,9 @@ namespace clab::plugins {
                 ESP_LOGE(TAG, "Unable to save property!");
                 return;
             }
-    
+        }
+
+        if (prop_is_ok) {
             // Send notify
             sprintf(topic_buffer, "/dev/%s/prop/%s/value", clab::plugins::comm_get_device_uid(), alias_string.c_str());
             result = comm_pub_message(topic_buffer, (const uint8_t *)payload, payload_size);
@@ -478,8 +489,14 @@ namespace clab::plugins {
                             try_get_slot(alias.substr(rule_prefix.size()), CONFIG_IOT_CRULE_MAX, slot)) &&
                            (!alias.starts_with(program_prefix) ||
                             try_get_slot(alias.substr(program_prefix.size()), CONFIG_IOT_PROGRAM_MAX, slot))) {
-                    property_found = clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE,
-                            key_buffer, reinterpret_cast<char *>(property_buffer), sizeof(property_buffer), &out_size) == ESP_OK;
+                    result = clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE,
+                            key_buffer, reinterpret_cast<char *>(property_buffer), sizeof(property_buffer), &out_size);
+                    if (alias.starts_with(rule_prefix) && result != ESP_OK && result != ESP_ERR_NVS_NOT_FOUND) {
+                        // The editor treats a negative acknowledgment for a supported rule slot as vacant.
+                        ESP_LOGW(TAG, "Unable to read rule slot: %s", esp_err_to_name(result));
+                        return;
+                    }
+                    property_found = result == ESP_OK;
                 }
             }
 

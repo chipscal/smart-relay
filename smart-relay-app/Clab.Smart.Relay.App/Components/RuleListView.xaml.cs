@@ -54,10 +54,18 @@ public partial class RuleListView : ContentView
         set => SetValue(OnAddRuleClickedProperty, value);
     }
 
+    internal Func<DeviceRuleInfo, Task> OnEditRuleClicked { get; set; }
+
     private async void AddRuleClicked(object sender, EventArgs e)
     {
         if (OnAddRuleClicked != null)
             await OnAddRuleClicked.Invoke();
+    }
+
+    private async void EditRuleClicked(object sender, EventArgs e)
+    {
+        if (OnEditRuleClicked != null && sender is Button { CommandParameter: DeviceRuleInfo rule })
+            await OnEditRuleClicked(rule);
     }
 
 }
