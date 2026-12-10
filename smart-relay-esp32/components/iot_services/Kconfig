@@ -23,12 +23,14 @@ menu "IoT Service"
 
     config IOT_CRULE_SIZE
         int "Combined rule size"
+        range 1 32
         default 4
         help 
             Number of inner rules inside a combined rule
 
     config IOT_CRULE_MAX
         int "Max combined rules"
+        range 1 32
         default 8
         help 
             Number of maximum combined rules the device supports

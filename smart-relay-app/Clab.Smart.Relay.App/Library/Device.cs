@@ -229,6 +229,21 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         }
     }
 
+    internal (int Slots, int? Conditions) GetRuleLimits()
+    {
+        lock (_stateLock)
+        {
+            Span<byte> limits = stackalloc byte[2];
+            if (Properties.TryGetValue(DeviceTags.RULE_LIMITS, out var property) && property.Value != null &&
+                    Convert.TryFromBase64String(property.Value, limits, out var size) && size == limits.Length &&
+                    limits[0] is >= 1 and <= DeviceRule.MaxSlots &&
+                    limits[1] is >= 1 and <= DeviceRule.MaxConditions)
+                return (limits[0], limits[1]);
+
+            return (DeviceRule.MaxSlots, null);
+        }
+    }
+
     internal bool CanEditTimingProperty(DeviceTags tag)
     {
         lock (_stateLock)

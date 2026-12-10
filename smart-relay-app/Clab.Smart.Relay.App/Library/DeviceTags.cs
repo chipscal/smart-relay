@@ -413,6 +413,7 @@ public enum DeviceTags
     #region OVERRIDE
     OVERRIDE,
     #endregion
+    RULE_LIMITS,
 }
 
 public static class DevicePropertyUtils
@@ -820,6 +821,7 @@ public static class DevicePropertyUtils
             DeviceTags.LATCH_DELAYS31 => "ld30",
             DeviceTags.LATCH_DELAYS32 => "ld31",
             DeviceTags.OVERRIDE  => "over",
+            DeviceTags.RULE_LIMITS => "rule_limits",
             _ => throw new ArgumentOutOfRangeException(tag.ToString())
         };
     }
@@ -1216,6 +1218,7 @@ public static class DevicePropertyUtils
     {
         return tag switch
         {
+            DeviceTags.RULE_LIMITS => true,
             DeviceTags.RULE1 or
             DeviceTags.RULE2 or
             DeviceTags.RULE3 or

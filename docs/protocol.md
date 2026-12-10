@@ -63,6 +63,10 @@ An accepted write applies the decoded value, stores the original MQTT payload in
 | `pf{index}` | A little-endian `uint16` pulse filter delay in milliseconds. |
 | `rule{index}` | Combined rule text with semicolon-separated condition slots inside braces, followed by an output port such as `r0`. A condition has the form `<port>[<index>]<operator><value>,<target-uid>`. |
 
+The read-only `rule_limits` property returns two Base64-encoded bytes. The first is the number of rule slots and the second is the number of condition slots per rule. The reference firmware defaults to eight rules and four conditions per rule. Rule indices are zero-based. With eight slots, `rule0` through `rule7` are valid. A query for an out-of-range slot or an unused slot returns `nack`. If older firmware returns no limits, the app continues to probe its 32 known rule aliases.
+
+A combined rule carries exactly the configured number of condition slots and up to 256 decoded bytes. Keep unused slots empty between delimiters. For example, `{;v[0]>1.25,<target-uid>;;}r0` has four slots and uses only the second. Thresholds on the wire use a decimal point. The app localizes them for display.
+
 The app publishes timing property edits on the current MQTT connection and waits up to three seconds for a `/value` with the same device UID, alias, and value. The editor stays open for retry if it times out. Each relay and latch delay accepts 0 to 255 seconds. Pulse filter delays accept 0 to 65535 milliseconds.
 
 The override editor reads the applied masks before enabling changes and waits for a matching `/value` when saving. It displays the masks separately from the reported output state in telemetry. An output can stay on after the override is released if a rule or program still requests it.

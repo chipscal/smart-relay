@@ -6,6 +6,7 @@
 #include "esp_system.h"
 #include "iot_services/iot_services.h"
 #include "iot_services/comm_api.h"
+#include "iot_services/ctrl_service.h"
 #include "mbedtls/base64.h"
 
 
@@ -57,6 +58,20 @@ void comm_api_test_impl() {
 
     TEST_ASSERT(combined0.action.type == clab::iot_services::port_type_t::RELAY);
     TEST_ASSERT(combined0.action.index == 0);
+
+    TEST_ASSERT_EQUAL(ESP_OK, combined0.parse_from("{;v[2]>1.25,12345678;;}r31"));
+    TEST_ASSERT_EQUAL(clab::iot_services::port_type_t::EMPTY, combined0.rules[0].port.type);
+    TEST_ASSERT_EQUAL_FLOAT(1.25f, combined0.rules[1].value);
+    TEST_ASSERT_EQUAL(31, combined0.action.index);
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, combined0.parse_from("{;v[2]>1.25,12345678;}r0"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, combined0.parse_from("{;v[2]>1.25,12345678;;;}r0"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, combined0.parse_from("{;v[2]>1,25,12345678;;}r0"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, combined0.parse_from("{;v[32]>1.25,12345678;;}r0"));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, combined0.parse_from("{;v[2]>1.25,12345678;;}r32"));
+    TEST_ASSERT_EQUAL(31, combined0.action.index);
+
+    auto invalid_slot_rule = clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE>();
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, clab::iot_services::ctrl_rule_set(CONFIG_IOT_CRULE_MAX, invalid_slot_rule));
 
     auto program = clab::iot_services::dev_program_t();
     TEST_ASSERT(program.parse_from("{1744047771,1751305371,14400,72000}[r16,l15]") == ESP_OK);

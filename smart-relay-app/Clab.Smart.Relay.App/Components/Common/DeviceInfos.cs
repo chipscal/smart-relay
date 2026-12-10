@@ -29,7 +29,7 @@ public class DeviceRuleInfo
     public IEnumerable<string> UnaryRules { get; set; }
     public string Action { get; set; }
 
-    public string CombinedRule => UnaryRules.Aggregate((s1, s2) => s1 + "\n" + s2);
+    public string CombinedRule => UnaryRules.Any() ? string.Join("\n", UnaryRules) : "No conditions";
 }
 
 public class DeviceUnaryConditionInfo : DeviceUnaryCondition
