@@ -25,6 +25,9 @@ public class DevicePropertyInfo
 
 public class DeviceRuleInfo
 {
+    internal DeviceTags Slot { get; init; }
+    internal DeviceRule Rule { get; init; }
+    internal string StoredValue { get; init; }
     public int Index { get; set; }
     public IEnumerable<string> UnaryRules { get; set; }
     public string Action { get; set; }
@@ -34,5 +37,6 @@ public class DeviceRuleInfo
 
 public class DeviceUnaryConditionInfo : DeviceUnaryCondition
 {
-    public int? Index { get; set; }
+    public int Index { get; init; }
+    public int Position => Index + 1;
 }

@@ -67,6 +67,12 @@ The read-only `rule_limits` property returns two Base64-encoded bytes. The first
 
 A combined rule carries exactly the configured number of condition slots and up to 256 decoded bytes. Keep unused slots empty between delimiters. For example, `{;v[0]>1.25,<target-uid>;;}r0` has four slots and uses only the second. Thresholds on the wire use a decimal point. The app localizes them for display.
 
+The app displays and accepts temperature thresholds in degrees Celsius. Absolute temperature thresholds remain in kelvin on the wire, so existing saved rules retain their meaning. The change operator compares a temperature difference, which has the same numerical value in degrees Celsius and kelvin.
+
+A combined rule requests its output when all of its active conditions are true. When several rules target the same output, any active rule can request it. One rule becoming false leaves the output requested while another rule is still true.
+
+The app selects the first rule slot that the device reports as vacant and checks the slot again before saving. When editing a stored rule, it checks that the original value is still current. The firmware persists an accepted rule before applying it and publishes the original Base64 value on `/value`. If a supported rule slot cannot be read because of a storage error, the query is left unconfirmed so the app does not mistake the error for a vacant slot.
+
 The read-only `program_limits` property returns one Base64-encoded byte with the number of program slots. The reference firmware defaults to eight. With eight slots, `prog0` through `prog7` are valid. A zero count skips program queries. If older firmware returns no limit, the app continues to probe its 32 known program aliases.
 
 The app publishes timing property edits on the current MQTT connection and waits up to three seconds for a `/value` with the same device UID, alias, and value. The editor stays open for retry if it times out. Each relay and latch delay accepts 0 to 255 seconds. Pulse filter delays accept 0 to 65535 milliseconds.

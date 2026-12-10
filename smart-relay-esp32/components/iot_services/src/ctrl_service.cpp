@@ -377,6 +377,25 @@ namespace clab::iot_services {
         return result;
     }
 
+    // Called with ctrl_mutex held. Any active rule can request its output.
+    static void ctrl_refresh_rule_actions() {
+        rules_action = {};
+        for (size_t rule_idx = 0; rule_idx < control_rules.size(); rule_idx++) {
+            const auto &action = control_rules[rule_idx].action;
+            bool active = true;
+            for (size_t inner_idx = 0; inner_idx < CONFIG_IOT_CRULE_SIZE; inner_idx++)
+                active &= control_inner_eval[rule_idx * CONFIG_IOT_CRULE_SIZE + inner_idx];
+
+            if (!active)
+                continue;
+
+            if (action.type == port_type_t::RELAY)
+                rules_action.relay_status(action.index, true);
+            else if (action.type == port_type_t::LATCH)
+                rules_action.latch_status(action.index, true);
+        }
+    }
+
     esp_err_t ctrl_rule_set(size_t idx, clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE> &rule){
         if (idx >= control_rules.size()) {
             ESP_LOGW(TAG, "Rule[%u] outside of bounds", static_cast<unsigned int>(idx));
@@ -385,16 +404,13 @@ namespace clab::iot_services {
         
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
 
-        control_rules[idx].action.index = rule.action.index;
-        control_rules[idx].action.type = rule.action.type;
-        
-        for (int k = 0; k <  control_rules[idx].n_rules(); k++) {
-            control_rules[idx].rules[k].op = rule.rules[k].op;
-            memcpy(control_rules[idx].rules[k].target, rule.rules[k].target, control_rules[idx].rules[k].target_size());
-            control_rules[idx].rules[k].port.index = rule.rules[k].port.index;
-            control_rules[idx].rules[k].port.type = rule.rules[k].port.type;
-            control_rules[idx].rules[k].value = rule.rules[k].value;
+        const auto first_condition = idx * CONFIG_IOT_CRULE_SIZE;
+        for (size_t k = 0; k < CONFIG_IOT_CRULE_SIZE; k++) {
+            control_inner_eval[first_condition + k] = rule.rules[k].op == unary_op_t::NOPE;
+            control_inner_last_measure[first_condition + k] = NAN;
         }
+        control_rules[idx] = rule;
+        ctrl_refresh_rule_actions();
 
         xSemaphoreGive(ctrl_mutex);
 
@@ -641,32 +657,8 @@ namespace clab::iot_services {
                 }
             }
 
-            // Now all inner rules have been evaluated (i.e. whenever each target device has sent at least one telemetry)
-            bool active = true;
-            for (size_t inner_idx = 0; inner_idx < control_rules[rule_idx].n_rules(); inner_idx++) {
-                active &= control_inner_eval[rule_idx * control_rules[rule_idx].n_rules() + inner_idx];
-            }
-            ESP_LOGI(TAG, "Rule[%d] evaluated: %d", rule_idx, active ? 1 : 0);
-
-            if (control_rules[rule_idx].action.type == clab::iot_services::port_type_t::RELAY) {
-                rules_action.relay_status(control_rules[rule_idx].action.index, active);
-                if (active) {
-                    ESP_LOGI(TAG, "Rule<%d> active! R[%d] desired on!", rule_idx, control_rules[rule_idx].action.index);
-                }
-            }
-            else if (control_rules[rule_idx].action.type == clab::iot_services::port_type_t::LATCH) {
-                rules_action.latch_status(control_rules[rule_idx].action.index, active);
-                if (active) {
-                    ESP_LOGI(TAG, "Rule<%d> active! L[%d] desired on!", rule_idx, control_rules[rule_idx].action.index);
-                }
-            }
-            // else if (control_rules[rule_idx].action.type == clab::iot_services::port_type_t::LED) {
-            //     rules_action.led_status(control_rules[rule_idx].action.index, active);
-            //     if (active) {
-            //         ESP_LOGI(TAG, "Rule<%d> active! Led[%d] desired on!", rule_idx, control_rules[rule_idx].action.index);
-            //     }
-            // }
         }
+        ctrl_refresh_rule_actions();
         xSemaphoreGive(ctrl_mutex);
 
         return to_ret;

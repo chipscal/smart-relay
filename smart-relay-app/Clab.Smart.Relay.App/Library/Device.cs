@@ -9,6 +9,12 @@ using System.Text.RegularExpressions;
 
 namespace Clab.Smart.Relay.App;
 
+internal enum PropertyQueryResult
+{
+    UNCONFIRMED,
+    NOT_FOUND,
+    VALUE
+}
 
 
 public class Device(string deviceUID, MQTTClient mqttClient)
@@ -98,7 +104,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         public uint Timestamp { get; } = timestamp;
         public int WaiterCount { get; set; }
         public bool HasStarted { get; set; }
-        public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<PropertyQueryResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private sealed class PropertyWrite(string value, CancellationToken cancellationToken)
@@ -160,7 +166,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         }
 
         if (query != null)
-            CompletePropertyQuery(alias, query, true);
+            CompletePropertyQuery(alias, query, PropertyQueryResult.VALUE);
 
         OnPropertyChanged?.Invoke(this, EventArgs.Empty);
         return Task.CompletedTask;
@@ -194,7 +200,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
                 request = _propertyQueries.FirstOrDefault(entry => entry.Value.HasStarted && entry.Value.Timestamp == timestamp);
 
             if (request.Value != null)
-                CompletePropertyQuery(request.Key, request.Value, false);
+                CompletePropertyQuery(request.Key, request.Value, PropertyQueryResult.NOT_FOUND);
         }
 
         return Task.CompletedTask;
@@ -606,8 +612,13 @@ public class Device(string deviceUID, MQTTClient mqttClient)
 
     public async Task<bool> TryQueryProperty(DeviceTags tag, CancellationToken cancellationToken = default)
     {
+        return await QueryPropertyAsync(tag, cancellationToken) == PropertyQueryResult.VALUE;
+    }
+
+    internal async Task<PropertyQueryResult> QueryPropertyAsync(DeviceTags tag, CancellationToken cancellationToken)
+    {
         if (_mqttClient.IsClosed || cancellationToken.IsCancellationRequested)
-            return false;
+            return PropertyQueryResult.UNCONFIRMED;
 
         var alias = tag.ToAlias();
         PropertyQuery query;
@@ -633,14 +644,14 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         }
         catch (OperationCanceledException)
         {
-            return false;
+            return PropertyQueryResult.UNCONFIRMED;
         }
         finally
         {
             lock (_propertyQueryLock)
             {
                 if (--query.WaiterCount == 0)
-                    CompletePropertyQuery(alias, query, false);
+                    CompletePropertyQuery(alias, query, PropertyQueryResult.UNCONFIRMED);
             }
         }
     }
@@ -649,7 +660,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_mqttClient.SessionClosedToken);
         timeout.CancelAfter(PropertyQueryTimeout);
-        using var expiry = timeout.Token.Register(() => CompletePropertyQuery(alias, query, false));
+        using var expiry = timeout.Token.Register(() => CompletePropertyQuery(alias, query, PropertyQueryResult.UNCONFIRMED));
 
         try
         {
@@ -674,11 +685,11 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         }
         finally
         {
-            CompletePropertyQuery(alias, query, false);
+            CompletePropertyQuery(alias, query, PropertyQueryResult.UNCONFIRMED);
         }
     }
 
-    private void CompletePropertyQuery(string alias, PropertyQuery query, bool success)
+    private void CompletePropertyQuery(string alias, PropertyQuery query, PropertyQueryResult result)
     {
         lock (_propertyQueryLock)
         {
@@ -686,7 +697,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
                 return;
 
             _propertyQueries.Remove(alias);
-            query.Completion.TrySetResult(success);
+            query.Completion.TrySetResult(result);
         }
     }
 

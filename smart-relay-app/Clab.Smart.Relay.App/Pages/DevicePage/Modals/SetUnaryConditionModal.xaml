@@ -44,19 +44,22 @@
                     HorizontalOptions="Start" 
                     VerticalOptions="Center" />
                 
-                <Picker 
-                    ItemsSource="{Binding AllOperatorTags}" 
-                    SelectedItem="{Binding Operator}"
+                <Picker
+                    x:Name="OperatorPicker"
+                    ItemsSource="{Binding AllOperatorTags}"
+                    SelectedIndexChanged="OnOperatorChanged"
                     Margin="10"
                     ItemDisplayBinding="{Binding ., Converter={StaticResource EnumToStringConverter}}">
                 </Picker>
 
-                <Entry 
-                    Text="{Binding Value}"
+                <Label x:Name="ValueLabel" Text="Value" FontSize="18" Margin="15,0,10,0" />
+                <Entry
+                    x:Name="ValueEntry"
                     Placeholder="Enter value"
                     Keyboard="Numeric"
                     FontSize="18" 
-                    Margin="10,20,10,10"/>
+                    Margin="10,0,10,10"/>
+                <Label x:Name="ValueStatus" Margin="10,0" IsVisible="False" />
 
                 <Grid 
                     RowDefinitions="*,*" ColumnDefinitions="*,0.5*,*">
@@ -69,13 +72,12 @@
                         Clicked="OnCancelClicked"
                         HorizontalOptions="Fill" />
 
-                    <Button Grid.Column="{OnIdiom Phone=0, Tablet=3, Desktop=3}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
+                    <Button Grid.Column="{OnIdiom Phone=0, Tablet=2, Desktop=2}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
                         Grid.Row="{OnIdiom Phone=1, Tablet=0, Desktop=0}"
                         x:Name="SaveBtn"
                         Text="Save" 
                         IsEnabled="False"
                         Margin="10"
-                        SemanticProperties.Hint="Cancel the operation"
                         Clicked="OnSaveClicked"
                         HorizontalOptions="Fill" />
                 </Grid>

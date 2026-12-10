@@ -70,12 +70,11 @@ namespace Clab.Smart.Relay.App
             }
         }
 
-        internal int GetRuleConditionLimit(string deviceUID)
+        internal DeviceChannels GetLiveDeviceChannels(string deviceUID)
         {
             lock (_sessionLock)
-                return deviceUID != null && _knownDevices.TryGetValue(deviceUID, out var device)
-                        ? device.GetRuleLimits().Conditions ?? DeviceRule.DefaultConditionCount
-                        : DeviceRule.DefaultConditionCount;
+                return deviceUID != null && _knownDevices.TryGetValue(deviceUID, out var device) && CanOpenDevice(device)
+                        ? device.GetChannels() : null;
         }
 
         public async Task<bool> MqttConnectAsync(BrokerInfo broker, string username, string password)

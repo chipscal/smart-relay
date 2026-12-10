@@ -19,6 +19,7 @@ namespace Clab.Smart.Relay.App
         private bool                    _isScanning;
         private bool                    _useWideLayout;
         private bool                    _isEditingProperty;
+        private bool                    _isOpeningRule;
 
         private DeviceHeaderView _deviceHeader;
         private Label            _refreshStatus;
@@ -187,9 +188,12 @@ namespace Clab.Smart.Relay.App
 
                 yield return new DeviceRuleInfo
                 {
-                    Index      = property.Tag - DeviceTags.RULE1 + 1,
-                    Action     = rule.Action.ToString(),
-                    UnaryRules = rule.Rules.Where(condition => condition.Port.HasValue)
+                    Slot       = property.Tag,
+                    Rule       = rule,
+                    StoredValue = property.Value,
+                    Index       = property.Tag - DeviceTags.RULE1 + 1,
+                    Action      = HumanInteractions.ConvertTagToHuman(rule.Action.Value),
+                    UnaryRules  = rule.Rules.Where(condition => condition.Port.HasValue)
                             .Select(condition => condition.FormatForDisplay()).ToArray()
                 };
             }
@@ -282,16 +286,8 @@ namespace Clab.Smart.Relay.App
             _ruleList = new RuleListView();
             _programList = new ProgramListView();
 
-            _ruleList.OnAddRuleClicked = async () =>
-            {
-                if (_device != null && _appState.CanOpenDevice(_device))
-                {
-                    await Navigation.PushModalAsync(new SetRuleModal(_appState)
-                    {
-                        DeviceUID = _device.DeviceUID
-                    });
-                }
-            };
+            _ruleList.OnAddRuleClicked = () => OpenRuleEditorAsync(null);
+            _ruleList.OnEditRuleClicked = OpenRuleEditorAsync;
             _programList.OnAddProgramClicked = async () =>
             {
                 if (_device != null && _appState.CanOpenDevice(_device))
@@ -304,11 +300,71 @@ namespace Clab.Smart.Relay.App
                 BuildMobile();
         }
 
+        private async Task OpenRuleEditorAsync(DeviceRuleInfo existing)
+        {
+            var device = _device;
+            if (_isOpeningRule || _isEditingProperty || !_isVisible || device == null || !_appState.CanOpenDevice(device))
+                return;
+
+            var cancellationToken = _deviceWork.Token;
+            _isOpeningRule = true;
+            try
+            {
+                if (!device.GetRuleLimits().Conditions.HasValue)
+                    await device.TryQueryProperty(DeviceTags.RULE_LIMITS, cancellationToken);
+
+                if (cancellationToken.IsCancellationRequested || !_appState.CanOpenDevice(device))
+                    return;
+
+                var (slotCount, conditionCount) = device.GetRuleLimits();
+                if (!conditionCount.HasValue)
+                {
+                    await DisplayAlertAsync("Rules", "The relay must report its rule limits before rules can be saved.", "Close");
+                    return;
+                }
+
+                if (existing != null)
+                {
+                    if (existing.Slot >= DeviceTags.RULE1 + slotCount)
+                        return;
+
+                    await Navigation.PushModalAsync(new SetRuleModal(_appState, device, existing.Slot, existing));
+                    return;
+                }
+
+                for (int k = 0; k < slotCount; k++)
+                {
+                    var slot = DeviceTags.RULE1 + k;
+                    var result = await device.QueryPropertyAsync(slot, cancellationToken);
+                    if (cancellationToken.IsCancellationRequested || !_appState.CanOpenDevice(device))
+                        return;
+
+                    if (result == PropertyQueryResult.NOT_FOUND)
+                    {
+                        await Navigation.PushModalAsync(new SetRuleModal(_appState, device, slot, null));
+                        return;
+                    }
+
+                    if (result == PropertyQueryResult.UNCONFIRMED)
+                    {
+                        await DisplayAlertAsync("Rules", "The relay did not confirm an available slot. Try again.", "Close");
+                        return;
+                    }
+                }
+
+                await DisplayAlertAsync("Rules", "All rule slots on this relay are in use.", "Close");
+            }
+            finally
+            {
+                _isOpeningRule = false;
+            }
+        }
+
         private async Task EditPropertyAsync(DevicePropertyInfo property)
         {
             var device = _device;
             var tag = property.DeviceProperty.Tag;
-            if (_isEditingProperty || !_isVisible || device == null || device != FindCurrentDevice() ||
+            if (_isEditingProperty || _isOpeningRule || !_isVisible || device == null || device != FindCurrentDevice() ||
                     !_appState.CanOpenDevice(device) ||
                     device.DeviceUID != property.DeviceUID || (tag != DeviceTags.OVERRIDE && !device.CanEditTimingProperty(tag)))
                 return;
