@@ -12,6 +12,7 @@
 #include "plugin/startup.h"
 #include "plugin/comm.h"
 #include "plugin/control.h"
+#include "plugin/network_time.h"
 
 
 #include "ble/gap.h"
@@ -33,6 +34,10 @@ const char *MAIN_APP_TAG    = "MAIN";
 const char *OTA_APP_TAG     = "MAIN_OTA";
 
 static void run_network(void *arg) {
+    const auto time_result = clab::plugins::network_time_start();
+    if (time_result != ESP_OK)
+        ESP_LOGE(MAIN_APP_TAG, "Cannot start network time: %s", esp_err_to_name(time_result));
+
     ESP_LOGI(MAIN_APP_TAG, "Wi-Fi is ready. Starting MQTT and broker discovery");
     bool is_local_broker = false;
     #if CONFIG_MAIN_MQTT_BROKER_DIN_CONF_CHANNEL != UINT8_MAX
@@ -59,7 +64,6 @@ static void run_network(void *arg) {
     ESP_ERROR_CHECK(clab::plugins::control_plugin());
 
 
-    uint32_t refresh_counter = 0;
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(CONFIG_MAIN_LOOP_INTERVAL_MILLIS));
 
@@ -67,8 +71,6 @@ static void run_network(void *arg) {
         if (result != ESP_OK) {
             ESP_LOGE(MAIN_APP_TAG, "Cannot publish periodic telemetry: %s", esp_err_to_name(result));
         }
-        if (refresh_counter++ % CONFIG_MAIN_REFRESH_TIME_EVERY_LOOPS == 0)
-            clab::plugins::comm_refresh_rtc();
     }
 }
 
@@ -127,6 +129,9 @@ extern "C" void app_main(void)
     ESP_ERROR_CHECK(clab::iot_services::io_led_cmd(0, true));
     
     ESP_ERROR_CHECK(clab::plugins::comm_plugin());
+    const auto time_result = clab::plugins::network_time_init();
+    if (time_result != ESP_OK)
+        ESP_LOGE(MAIN_APP_TAG, "Cannot initialize network time: %s", esp_err_to_name(time_result));
     ESP_ERROR_CHECK(provisioning_init());
 
     // ESP-IDF 5.5 initializes the controller from nimble_port_init().

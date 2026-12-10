@@ -37,11 +37,12 @@ menu "Main Service"
             Main task interval is used to schedule at precise intervall the main loop logic.
             
 
-    config MAIN_REFRESH_TIME_EVERY_LOOPS
-        int "Amount of main loops after while update the internal rtc time using network."
-        default 10
-        help 
-            The actual time in milliseconds depends from the main loop interval.
+    config MAIN_NTP_FALLBACK_SERVER
+        string "Default NTP fallback server"
+        default "time.windows.com"
+        help
+            Hostname or IPv4 address without a port. Use this server when DHCP
+            supplies no reachable NTP server and the relay has no BLE override.
 
     config MAIN_MQTT_BROKER_LISTEN_ON
         string "Mqtt broker listening address"

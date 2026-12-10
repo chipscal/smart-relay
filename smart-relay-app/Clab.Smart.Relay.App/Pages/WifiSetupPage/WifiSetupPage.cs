@@ -10,6 +10,7 @@ namespace Clab.Smart.Relay.App
         private readonly Entry   _password = new() { Placeholder = "Wi-Fi password", IsPassword = true };
         private readonly Button  _scan     = new() { Text = "Scan nearby relays" };
         private readonly Button  _apply    = new() { Text = "Save Wi-Fi settings" };
+        private readonly Button  _time    = new() { Text = "Set fallback time server" };
         private readonly Button  _pin      = new() { Text = "Show saved Bluetooth PIN" };
         private readonly Label   _status   = new() { LineBreakMode = LineBreakMode.WordWrap };
         private CancellationTokenSource _work;
@@ -21,6 +22,7 @@ namespace Clab.Smart.Relay.App
             _devices.SelectedIndexChanged += (_, _) => UpdateControls();
             _scan.Clicked += OnScanClicked;
             _apply.Clicked += OnApplyClicked;
+            _time.Clicked += OnSetTimeServerClicked;
             _pin.Clicked += OnShowPinClicked;
 
             var form = new VerticalStackLayout
@@ -28,7 +30,7 @@ namespace Clab.Smart.Relay.App
                 Padding = new Thickness(24),
                 Spacing = 16,
                 MaximumWidthRequest = 520,
-                Children = { _scan, _devices, _network, _password, _apply, _pin, _status }
+                Children = { _scan, _devices, _network, _password, _apply, _time, _pin, _status }
             };
             Content = new ScrollView { Content = form };
             UpdateControls();
@@ -113,6 +115,30 @@ namespace Clab.Smart.Relay.App
             });
         }
 
+        private async void OnSetTimeServerClicked(object sender, EventArgs e)
+        {
+            if (_devices.SelectedItem is not NearbyRelay relay)
+                return;
+
+            await RunAsync("Connecting via Bluetooth…", TimeSpan.FromMinutes(3), async cancellationToken =>
+            {
+                var result = await _provisioning.ApplyAsync(relay, null, null, RequestPinAsync,
+                        () => _status.Text = "Waiting for the relay to save the time server…", cancellationToken,
+                        currentServer => DisplayPromptAsync("Fallback time server",
+                                "Enter a hostname or IPv4 address. Leave it empty to restore the default.",
+                                accept: "Save", cancel: "Cancel", maxLength: 253, keyboard: Keyboard.Url,
+                                initialValue: currentServer));
+                _status.Text = result switch
+                {
+                    WifiSetupResult.SAVED          => "Time server saved. The relay is restarting.",
+                    WifiSetupResult.STORAGE_FAILED => "The relay could not save the time server.",
+                    _                              => "Time server setup cancelled."
+                };
+                if (result == WifiSetupResult.SAVED)
+                    _devices.ItemsSource = null;
+            });
+        }
+
         private async Task<string> RequestPinAsync(bool configured, string knownPin)
         {
             if (knownPin == null)
@@ -169,7 +195,7 @@ namespace Clab.Smart.Relay.App
         {
             var isIdle = _work == null;
             _scan.IsEnabled = _devices.IsEnabled = _network.IsEnabled = _password.IsEnabled = isIdle;
-            _pin.IsEnabled = _apply.IsEnabled = isIdle && _devices.SelectedIndex >= 0;
+            _pin.IsEnabled = _apply.IsEnabled = _time.IsEnabled = isIdle && _devices.SelectedIndex >= 0;
         }
     }
 }

@@ -44,7 +44,10 @@ namespace Clab.Smart.Relay.App
         private static readonly Guid ServiceId = new("fc5820b0-0d4a-4873-9022-1de995f67110");
         private static readonly Guid CommandId = new("fc5820b0-0d4a-4873-9022-1de995f67111");
         private static readonly Guid StatusId  = new("fc5820b0-0d4a-4873-9022-1de995f67112");
+        private static readonly Guid TimeServerId = new("fc5820b0-0d4a-4873-9022-1de995f67113");
         private static readonly Regex DeviceUIDPattern = new("^R1[0-9A-Fa-f]{12}$");
+        private static readonly Regex TimeServerPattern = new(
+                @"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\z");
 
         private static string PinKey(string deviceUID) => $"wifi-ble-pin-v1:{deviceUID}";
 
@@ -117,7 +120,8 @@ namespace Clab.Smart.Relay.App
         }
 
         internal async Task<WifiSetupResult?> ApplyAsync(NearbyRelay relay, byte[] network, byte[] password,
-                Func<bool, string, Task<string>> getPairingPinAsync, Action onApplying, CancellationToken cancellationToken)
+                Func<bool, string, Task<string>> getPairingPinAsync, Action onApplying, CancellationToken cancellationToken,
+                Func<string, Task<string>> editTimeServerAsync = null)
         {
             var device = relay.Device;
 #if WINDOWS
@@ -160,12 +164,14 @@ namespace Clab.Smart.Relay.App
 
                 var command = characteristics.Characteristics.FirstOrDefault(characteristic => characteristic.Uuid == CommandId);
                 var status = characteristics.Characteristics.FirstOrDefault(characteristic => characteristic.Uuid == StatusId);
+                var timeServer = characteristics.Characteristics.FirstOrDefault(characteristic => characteristic.Uuid == TimeServerId);
 #else
                 await adapter.ConnectToDeviceAsync(device, cancellationToken: cancellationToken);
                 var service = await device.GetServiceAsync(ServiceId, cancellationToken)
                         ?? throw new InvalidOperationException("This device does not offer Wi-Fi setup over Bluetooth.");
                 var command = await service.GetCharacteristicAsync(CommandId, cancellationToken);
                 var status = await service.GetCharacteristicAsync(StatusId, cancellationToken);
+                var timeServer = editTimeServerAsync == null ? null : await service.GetCharacteristicAsync(TimeServerId, cancellationToken);
 #endif
                 if (command == null || status == null)
                     throw new InvalidOperationException("This device does not expose the expected Wi-Fi setup characteristics.");
@@ -176,6 +182,14 @@ namespace Clab.Smart.Relay.App
                 var (configured, state) = await ReadStateAsync(status, cancellationToken);
                 if (state is WifiSetupResult.APPLYING or WifiSetupResult.SAVED)
                     throw new InvalidOperationException("The board is finishing another change. Scan again in a moment.");
+
+                if (editTimeServerAsync != null)
+                {
+                    if (timeServer == null)
+                        throw new InvalidOperationException("Update the relay firmware to configure its time server.");
+                    if (!configured)
+                        throw new InvalidOperationException("Save the relay's Wi-Fi settings first to set its individual Bluetooth PIN.");
+                }
 
                 var key = PinKey(relay.DeviceUID);
                 string storedPin;
@@ -222,13 +236,32 @@ namespace Clab.Smart.Relay.App
                     await SavePinAsync(key, pin);
                 }
 
+                if (editTimeServerAsync == null)
+                {
 #if WINDOWS
-                windowsStep = "write Wi-Fi settings";
+                    windowsStep = "write Wi-Fi settings";
 #endif
-                await WriteCredentialsAsync(command, network, password, replacement, cancellationToken);
+                    await WriteCredentialsAsync(command, network, password, replacement, cancellationToken);
+                }
+                else
+                {
+#if WINDOWS
+                    windowsStep = "read the time server setting";
+                    timeServer.ProtectionLevel = GattProtectionLevel.EncryptionAndAuthenticationRequired;
+#endif
+                    var currentServer = await ReadCharacteristicAsync(timeServer, cancellationToken, requireSuccess: true);
+                    var editedServer = await editTimeServerAsync(Encoding.ASCII.GetString(currentServer));
+                    if (editedServer == null)
+                        return null;
+
+#if WINDOWS
+                    windowsStep = "write the time server setting";
+#endif
+                    await WriteFrameAsync(timeServer, EncodeTimeServer(editedServer), cancellationToken);
+                }
                 onApplying();
 #if WINDOWS
-                windowsStep = "read Wi-Fi provisioning result";
+                windowsStep = "read the relay's save result";
 #endif
                 while (true)
                 {
@@ -331,7 +364,19 @@ namespace Clab.Smart.Relay.App
             }
         }
 
-        private static async Task WriteCredentialsAsync(WireCharacteristic command, byte[] network, byte[] password,
+        private static byte[] EncodeTimeServer(string server)
+        {
+            server = server.Trim();
+            if (server.Length > 253 || (server.Length != 0 && !TimeServerPattern.IsMatch(server)))
+                throw new ArgumentException("Enter a hostname or IPv4 address without a port, or leave it empty for the default.");
+
+            var toRet = new byte[1 + server.Length];
+            toRet[0] = (byte)server.Length;
+            Encoding.ASCII.GetBytes(server.AsSpan(), toRet.AsSpan(1));
+            return toRet;
+        }
+
+        private static Task WriteCredentialsAsync(WireCharacteristic command, byte[] network, byte[] password,
                 uint replacement, CancellationToken cancellationToken)
         {
             var payload = new byte[HeaderSize + network.Length + password.Length];
@@ -341,6 +386,12 @@ namespace Clab.Smart.Relay.App
             BinaryPrimitives.WriteUInt32LittleEndian(payload.AsSpan(3), replacement);
             network.CopyTo(payload, HeaderSize);
             password.CopyTo(payload, HeaderSize + network.Length);
+            return WriteFrameAsync(command, payload, cancellationToken);
+        }
+
+        private static async Task WriteFrameAsync(WireCharacteristic command, byte[] payload,
+                CancellationToken cancellationToken)
+        {
             try
             {
 #if !WINDOWS
