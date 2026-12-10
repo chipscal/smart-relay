@@ -78,9 +78,12 @@ namespace Clab.Smart.Relay.App
 
         private bool UpdateSaveState(DeviceChannels channels)
         {
+            var conditionLimit = _appState.GetRuleConditionLimit(DeviceUID);
+            AddConditionBtn.IsEnabled = channels != null && Conditions.Count < conditionLimit;
             ChannelStatus.Text = channels switch
             {
                 null => "Waiting for device telemetry.",
+                _ when Conditions.Count > conditionLimit => $"This device supports up to {conditionLimit} conditions per rule.",
                 _ when channels.Outputs.Length == 0 => "This device reports no outputs.",
                 _ when _action is DeviceTags action && !channels.Outputs.Contains(action) =>
                         "The saved action is unavailable. Select another output.",
@@ -117,12 +120,16 @@ namespace Clab.Smart.Relay.App
 
         private async void OnAddConditionClicked(object sender, EventArgs e)
         {
+            if (Conditions.Count >= _appState.GetRuleConditionLimit(DeviceUID))
+                return;
+
             var completion = new TaskCompletionSource<DeviceUnaryConditionInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
             await Navigation.PushModalAsync(new SetUnaryConditionModal(_appState, completion) { Target = DeviceUID });
             try
             {
                 var condition = await completion.Task;
-                if (condition.Port is DeviceTags port && _appState.GetDeviceChannels(condition.Target)?.Inputs.Contains(port) == true)
+                if (Conditions.Count < _appState.GetRuleConditionLimit(DeviceUID) && condition.Port is DeviceTags port &&
+                        _appState.GetDeviceChannels(condition.Target)?.Inputs.Contains(port) == true)
                     Conditions.Add(condition);
 
                 RefreshChannels();

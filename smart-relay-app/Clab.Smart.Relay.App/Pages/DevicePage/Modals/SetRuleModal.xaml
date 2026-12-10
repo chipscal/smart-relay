@@ -52,6 +52,7 @@
                                     Margin="10,5"
                                     HeightRequest="10"
                                     CornerRadius="20"
+                                    x:Name="AddConditionBtn"
                                     Clicked="OnAddConditionClicked">
                         </ImageButton>
 

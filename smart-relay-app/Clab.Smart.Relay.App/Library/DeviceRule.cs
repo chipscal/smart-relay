@@ -1,199 +1,147 @@
-using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace Clab.Smart.Relay.App;
-
-public enum DeviceUnaryOperator
+namespace Clab.Smart.Relay.App
 {
-    NOPE        = 0x0,
-    EQ          = '=',
-    NEQ         = '!',
-    GT          = '>',
-    GTE         = 'g',
-    LT          = '<',
-    LTE         = 'l',
-    CHANGE      = '?'
-}
-
-public class DeviceUnaryCondition
-{
-    public DeviceTags?              Port        { get; set; }
-    public DeviceUnaryOperator      Operator    { get; set; }
-    public double                   Value       { get; set; }
-    public string                   Target      { get; set; }
-
-    /// <summary>
-    /// Parse condition from serialized string rapresentation
-    /// </summary>
-    /// <param name="input">"<port_type>[<port_index>]<operator><value>,<target0:T-1>" (e.g. "d[0]=1,XXXXXXXXXXXXXXXX")</param>
-    /// <returns></returns>
-    public bool ParseFrom(string input)
+    public enum DeviceUnaryOperator
     {
-        const string condMatch = @"^(?<port_type>[rlcvpdt]+)\[(?<port_index>\d+)\](?<operator>[=!>g<l?]+)(?<value>[^,]+),(?<target>.+)$";
+        NOPE        = 0x0,
+        EQ          = '=',
+        NEQ         = '!',
+        GT          = '>',
+        GTE         = 'g',
+        LT          = '<',
+        LTE         = 'l',
+        CHANGE      = '?'
+    }
 
-        var regex = new Regex(condMatch);
-        var match = regex.Match(input);
+    public class DeviceUnaryCondition
+    {
+        private static readonly Regex ConditionPattern = new(
+                @"\A(?<port>[rlcvpdt])\[(?<index>[0-9]+)\](?<op>[=!>g<l?])(?<value>[0-9.eE+\-]+),(?<target>[A-Za-z0-9_]+)\z");
 
-        if (match.Success)
+        public DeviceTags?          Port     { get; set; }
+        public DeviceUnaryOperator  Operator { get; set; }
+        public double               Value    { get; set; }
+        public string               Target   { get; set; }
+
+        /// <summary>
+        /// Reads an inactive slot or a condition whose threshold uses the invariant wire format.
+        /// </summary>
+        public bool ParseFrom(string input)
         {
-            if (int.TryParse(match.Groups["port_index"].Value, out int portIndex) && 
-                    Utils.TryParseCharEnum<DevicePortType>(match.Groups["port_type"].Value, out DevicePortType portType))
+            if (input == string.Empty)
             {
-                Port = portType switch
-                {
-                    DevicePortType.RELAY => DeviceTags.RELAY1 + portIndex,
-                    DevicePortType.LATCH => DeviceTags.LATCH1 + portIndex,
-                    DevicePortType.CURRENT => DeviceTags.A_CURRENT_INPUT1 + portIndex,
-                    DevicePortType.VOLTAGE => DeviceTags.A_VOLTAGE_INPUT1 + portIndex,
-                    DevicePortType.PULSE => DeviceTags.PULSE_INPUT1 + portIndex,
-                    DevicePortType.DIGITAL => DeviceTags.DIGITAL_INPUT1 + portIndex, 
-                    DevicePortType.TEMPERATURE => DeviceTags.TEMPERATURE_INPUT1 + portIndex,
-                    _ => null
-                };
+                Port = null;
+                Operator = DeviceUnaryOperator.NOPE;
+                Value = 0;
+                Target = null;
+                return true;
             }
-            else
-            {
+
+            var match = ConditionPattern.Match(input ?? string.Empty);
+            if (!match.Success ||
+                    !DeviceRule.TryParsePort(match.Groups["port"].Value[0], match.Groups["index"].Value, out var port) ||
+                    !Utils.TryParseCharEnum<DeviceUnaryOperator>(match.Groups["op"].Value[0], out var operation) ||
+                    !double.TryParse(match.Groups["value"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var threshold) ||
+                    !double.IsFinite(threshold) || !float.IsFinite((float)threshold))
                 return false;
-            }
 
-            if (Utils.TryParseCharEnum<DeviceUnaryOperator>(match.Groups["operator"].Value, out DeviceUnaryOperator unaryOperator))
-            {
-                Operator = unaryOperator;
-            }
-            else
-            {
-                return false;
-            }
-
-
-            if (double.TryParse(match.Groups["value"].Value, out double ruleValue))
-            {
-                Value = ruleValue;
-            }
-            else
-            {
-                return false;
-            }
-
+            Port = port;
+            Operator = operation;
+            Value = threshold;
             Target = match.Groups["target"].Value;
-
             return true;
         }
 
-        return false;
+        public string Serialize()
+        {
+            if (Port == null || Operator == DeviceUnaryOperator.NOPE)
+                return string.Empty;
+
+            var alias = Port.Value.ToAlias();
+            return $"{alias[0]}[{alias[1..]}]{(char)Operator}{Value.ToString(CultureInfo.InvariantCulture)},{Target}";
+        }
+
+        internal string FormatForDisplay()
+        {
+            var alias = Port.Value.ToAlias();
+            return $"{alias[0]}[{alias[1..]}] {(char)Operator} {Value.ToString(CultureInfo.CurrentCulture)} · {Target}";
+        }
     }
 
-    /// <summary>
-    /// Generate a string rapresentation of the object.
-    /// </summary>
-    /// <returns>"<port_type>[<port_index>]<operator><value>,<target0:T-1>" (e.g. "d[0]=1,XXXXXXXXXXXXXXXX")</returns>
-    public string Serialize()
+    public class DeviceRule
     {
-        if (Port == null || Operator == DeviceUnaryOperator.NOPE)
-            return "";
+        internal const int MaxSlots = 32;
+        internal const int MaxConditions = 32;
+        internal const int DefaultConditionCount = 4;
 
-        var portType = DevicePortType.EMPTY;
-        int portIndex = 0;
+        public IEnumerable<DeviceUnaryCondition> Rules  { get; set; } = [];
+        public DeviceTags?                       Action { get; set; }
 
-        if (Port.Value >= DeviceTags.RELAY1 && Port.Value <= DeviceTags.RELAY32)
+        internal static bool TryParsePort(char portType, ReadOnlySpan<char> index, out DeviceTags port)
         {
-            portType = DevicePortType.RELAY;
-            portIndex = Port.Value - DeviceTags.RELAY1;
-        }
-        else if (Port.Value >= DeviceTags.LATCH1 && Port.Value <= DeviceTags.LATCH32)
-        {
-            portType = DevicePortType.LATCH;
-            portIndex = Port.Value - DeviceTags.LATCH1;
-        }
-        else if (Port.Value >= DeviceTags.A_CURRENT_INPUT1 && Port.Value <= DeviceTags.A_CURRENT_INPUT32)
-        {
-            portType = DevicePortType.CURRENT;
-            portIndex = Port.Value - DeviceTags.A_CURRENT_INPUT1;
-        }
-        else if (Port.Value >= DeviceTags.A_VOLTAGE_INPUT1 && Port.Value <= DeviceTags.A_VOLTAGE_INPUT32)
-        {
-            portType = DevicePortType.VOLTAGE;
-            portIndex = Port.Value - DeviceTags.A_VOLTAGE_INPUT1;
-        }
-        else if (Port.Value >= DeviceTags.PULSE_INPUT1 && Port.Value <= DeviceTags.PULSE_INPUT32)
-        {
-            portType = DevicePortType.PULSE;
-            portIndex = Port.Value - DeviceTags.PULSE_INPUT1;
-        }
-        else if (Port.Value >= DeviceTags.DIGITAL_INPUT1 && Port.Value <= DeviceTags.DIGITAL_INPUT32)
-        {
-            portType = DevicePortType.DIGITAL;
-            portIndex = Port.Value - DeviceTags.DIGITAL_INPUT1;
-        }
-        else if (Port.Value >= DeviceTags.TEMPERATURE_INPUT1 && Port.Value <= DeviceTags.TEMPERATURE_INPUT32)
-        {
-            portType = DevicePortType.TEMPERATURE;
-            portIndex = Port.Value - DeviceTags.TEMPERATURE_INPUT1;
-        }
-
-        var valueString = Value.ToString(CultureInfo.InvariantCulture);
-
-        return $"{(char)portType}[{portIndex}]{(char)Operator}{valueString},{Target}";
-    }
-}
-
-public class DeviceRule
-{
-    public IEnumerable<DeviceUnaryCondition>    Rules   { get; set; }
-    public DeviceTags?                          Action  { get ;set; }
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="input">"{<unary_rule(0)>;<unary_rule(1)>;...<unary_rule(N-1)>}<port_type><port_index>" (e.g. "{d[0]=1,XXXXXXXXXXXXXXX1;v[0]=1.22,XXXXXXXXXXXXXXX2}r0")</param>
-    /// <returns></returns>
-    public bool ParseFrom(string input)
-    {
-
-        if (!string.IsNullOrWhiteSpace(input) && input.Length >= 2)
-        {
-            if (input[0] != '{')
-                return false;
-
-            var rulesEndIndex = input.IndexOf('}');
-            if (rulesEndIndex < 0)
-                return false;
-
-            var ruleList = new List<DeviceUnaryCondition>();
-            foreach (var entry in input.Substring(1, rulesEndIndex - 1).Split(';'))
+            DeviceTags? first = portType switch
             {
-                var rule = new DeviceUnaryCondition();
-                if (!rule.ParseFrom(entry))
-                {
+                'r' => DeviceTags.RELAY1,
+                'l' => DeviceTags.LATCH1,
+                'c' => DeviceTags.A_CURRENT_INPUT1,
+                'v' => DeviceTags.A_VOLTAGE_INPUT1,
+                'p' => DeviceTags.PULSE_INPUT1,
+                'd' => DeviceTags.DIGITAL_INPUT1,
+                't' => DeviceTags.TEMPERATURE_INPUT1,
+                _   => null
+            };
+
+            port = default;
+            if (!first.HasValue || !int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out var portIndex) ||
+                    portIndex is < 0 or >= 32)
+                return false;
+
+            port = first.Value + portIndex;
+            return true;
+        }
+
+        /// <summary>
+        /// Reads the firmware rule, preserving empty condition positions for serialization.
+        /// </summary>
+        public bool ParseFrom(string input, int? expectedConditionCount = null)
+        {
+            input = input?.TrimEnd('\0');
+            if (string.IsNullOrEmpty(input) || input[0] != '{')
+                return false;
+
+            var close = input.IndexOf('}');
+            if (close < 1 || close + 2 >= input.Length ||
+                    input[close + 1] is not ('r' or 'l') ||
+                    !TryParsePort(input[close + 1], input.AsSpan(close + 2), out var action))
+                return false;
+
+            var entries = input[1..close].Split(';');
+            if (entries.Length > MaxConditions || (expectedConditionCount.HasValue && entries.Length != expectedConditionCount))
+                return false;
+
+            var conditions = new DeviceUnaryCondition[entries.Length];
+            for (int k = 0; k < entries.Length; k++)
+            {
+                var condition = new DeviceUnaryCondition();
+                if (!condition.ParseFrom(entries[k]))
                     return false;
-                }
-                ruleList.Add(rule);
-            }        
 
-            Rules = ruleList;
-
-            if (input.Length > rulesEndIndex + 2 && int.TryParse(input.Substring(rulesEndIndex + 2), out int portIndex) && 
-                    Utils.TryParseCharEnum<DevicePortType>(input[rulesEndIndex + 1], out DevicePortType portType))
-            {
-                Action = portType switch
-                {
-                    DevicePortType.RELAY => DeviceTags.RELAY1 + portIndex,
-                    DevicePortType.LATCH => DeviceTags.LATCH1 + portIndex,
-                    DevicePortType.CURRENT => DeviceTags.A_CURRENT_INPUT11 + portIndex,
-                    DevicePortType.VOLTAGE => DeviceTags.A_VOLTAGE_INPUT1 + portIndex,
-                    DevicePortType.PULSE => DeviceTags.PULSE_INPUT1 + portIndex,
-                    DevicePortType.DIGITAL => DeviceTags.DIGITAL_INPUT11 + portIndex, 
-                    DevicePortType.TEMPERATURE => DeviceTags.TEMPERATURE_INPUT11 + portIndex,
-                    _ => null
-                };
+                conditions[k] = condition;
             }
+
+            Rules = conditions;
+            Action = action;
+            return true;
         }
 
-
-
-        return false;   
+        /// <summary>
+        /// Writes a rule using firmware aliases and preserving the inactive condition slots.
+        /// </summary>
+        public string Serialize()
+        {
+            return $"{{{string.Join(';', Rules.Select(condition => condition.Serialize()))}}}{Action?.ToAlias()}";
+        }
     }
 }

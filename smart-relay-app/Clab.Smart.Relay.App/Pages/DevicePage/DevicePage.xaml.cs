@@ -154,7 +154,7 @@ namespace Clab.Smart.Relay.App
             _propertyList.DeviceProperties = BuildPropertyRows(device?.DeviceUID,
                     properties.Where(property => _isConnected && !property.Tag.IsControlProperty() &&
                             (!(property.Tag.IsPulseFilter() || property.Tag.IsOutputDelay()) || device.CanEditTimingProperty(property.Tag))));
-            _ruleList.DeviceRules = new ObservableCollection<DeviceRuleInfo>(_isConnected ? BuildRuleRows(properties) : []);
+            _ruleList.DeviceRules = new ObservableCollection<DeviceRuleInfo>(_isConnected ? BuildRuleRows(device, properties) : []);
             UpdateRefreshStatus();
         }
 
@@ -165,10 +165,11 @@ namespace Clab.Smart.Relay.App
                     .Select(property => new DevicePropertyInfo { DeviceUID = deviceUID, DeviceProperty = property }));
         }
 
-        private static IEnumerable<DeviceRuleInfo> BuildRuleRows(IEnumerable<DevicePropertySnapshot> properties)
+        private static IEnumerable<DeviceRuleInfo> BuildRuleRows(Device device, IEnumerable<DevicePropertySnapshot> properties)
         {
+            var (slots, conditions) = device.GetRuleLimits();
             foreach (var property in properties.Where(property => property.Tag >= DeviceTags.RULE1 &&
-                    property.Tag <= DeviceTags.RULE32).OrderBy(property => property.Tag))
+                    property.Tag < DeviceTags.RULE1 + slots).OrderBy(property => property.Tag))
             {
                 if (string.IsNullOrWhiteSpace(property.Value))
                     continue;
@@ -176,22 +177,20 @@ namespace Clab.Smart.Relay.App
                 var rule = new DeviceRule();
                 try
                 {
-                    // The combined rule parser can populate Rules while returning false.
-                    rule.ParseFrom(Encoding.UTF8.GetString(Convert.FromBase64String(property.Value)));
+                    if (!rule.ParseFrom(Encoding.UTF8.GetString(Convert.FromBase64String(property.Value)), conditions))
+                        continue;
                 }
                 catch (FormatException)
                 {
                     continue;
                 }
 
-                if (rule.Rules == null || !rule.Rules.Any())
-                    continue;
-
                 yield return new DeviceRuleInfo
                 {
                     Index      = property.Tag - DeviceTags.RULE1 + 1,
                     Action     = rule.Action.ToString(),
-                    UnaryRules = rule.Rules.Select(condition => condition.Serialize()).ToArray()
+                    UnaryRules = rule.Rules.Where(condition => condition.Port.HasValue)
+                            .Select(condition => condition.FormatForDisplay()).ToArray()
                 };
             }
         }
@@ -216,16 +215,27 @@ namespace Clab.Smart.Relay.App
             var cancellationToken = work.Token;
             try
             {
+                if (!_appState.CanOpenDevice(device))
+                    return;
+
+                await Task.WhenAll(device.TryQueryProperty(DeviceTags.RULE_LIMITS, cancellationToken),
+                        device.TryQueryProperty(DeviceTags.PROGRAM_LIMITS, cancellationToken));
+                var (ruleSlots, _) = device.GetRuleLimits();
+                var programSlots = device.GetProgramSlotCount();
                 var knownTags = device.Properties.Keys.ToHashSet();
-                var tags = new List<DeviceTags>(knownTags);
-                for (int k = 0; k < 32; k++)
+                var endRule = DeviceTags.RULE1 + ruleSlots;
+                var endProgram = DeviceTags.PROG1 + programSlots;
+                var tags = new List<DeviceTags>(knownTags.Where(tag => tag is not (DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS) &&
+                        (tag < endRule || tag > DeviceTags.RULE32) &&
+                        (tag < endProgram || tag > DeviceTags.PROG32)));
+                for (int k = 0; k < Math.Max(programSlots, ruleSlots); k++)
                 {
                     var program = DeviceTags.PROG1 + k;
-                    var rule = DeviceTags.RULE1 + k;
-                    if (!knownTags.Contains(program))
+                    if (k < programSlots && !knownTags.Contains(program))
                         tags.Add(program);
 
-                    if (!knownTags.Contains(rule))
+                    var rule = DeviceTags.RULE1 + k;
+                    if (k < ruleSlots && !knownTags.Contains(rule))
                         tags.Add(rule);
                 }
 

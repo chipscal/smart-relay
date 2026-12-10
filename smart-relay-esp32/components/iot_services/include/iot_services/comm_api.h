@@ -2,6 +2,9 @@
 
 #include "iot_services/iot_services.h"
 
+#include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <string.h>
 #include <string>
 #include <string_view>
@@ -287,6 +290,25 @@ namespace clab::iot_services
         CHANGE      = '?'
     };
 
+    inline constexpr size_t RULE_MAX_SLOTS = 32;
+    inline constexpr size_t RULE_MAX_CONDITIONS = 32;
+    inline constexpr size_t RULE_TEXT_MAX_SIZE = 256;
+    inline constexpr size_t RULE_BASE64_MAX_SIZE = 4 * ((RULE_TEXT_MAX_SIZE + 2) / 3);
+
+    inline bool parse_rule_port_index(std::string_view text, uint8_t &index) {
+        if (text.empty())
+            return false;
+
+        unsigned int value = 0;
+        const auto end = text.data() + text.size();
+        const auto parsed = std::from_chars(text.data(), end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || value >= 32)
+            return false;
+
+        index = static_cast<uint8_t>(value);
+        return true;
+    }
+
     /// @brief Unary rule definition.
     template<size_t T>
     struct unary_rule_t {
@@ -294,7 +316,6 @@ namespace clab::iot_services
         unary_op_t      op;
         float           value;
         char            target[T + 1];
-
 
         constexpr size_t target_size() {
             return T + 1;
@@ -305,45 +326,53 @@ namespace clab::iot_services
             memset(this, 0, sizeof(unary_rule_t));
         };
 
-        /// @brief Initializates from buffer.
-        /// @param buffer "<port_type><port_index><operator><value>,<target0:T-1>" (e.g. "d[0]=1,XXXXXXXXXXXXXXXX")
-        esp_err_t parse_from(const char *rule) {
-
-            size_t cnt = 0;
-            size_t rule_size = strlen(rule);
-            
-            port.type = static_cast<port_type_t>(rule[0]);
-            cnt += 2;
-            std::string_view rule_view(rule + cnt);
-            auto index_delimiter = rule_view.find(']');
-            if (index_delimiter == rule_view.npos) {
-                return ESP_ERR_INVALID_ARG;
+        /// @brief Parse a condition of the form d[0]=1,DEVICEUID.
+        esp_err_t parse_from(std::string_view rule) {
+            if (rule.empty()) {
+                *this = unary_rule_t<T>();
+                return ESP_OK;
             }
 
-            std::string index_string(rule + cnt, index_delimiter);
-            port.index = std::stoul(index_string);
-            cnt += index_delimiter + 1;
-
-            op = static_cast<unary_op_t>(rule[cnt]);
-            cnt++;
-
-            rule_view = std::string_view(rule + cnt);
-            auto value_delimiter = rule_view.find(',');
-            if (index_delimiter == rule_view.npos) {
+            if (rule.size() < 8 || rule[1] != '[' || std::string_view("rlcvpdt").find(rule[0]) == rule.npos)
                 return ESP_ERR_INVALID_ARG;
-            }
 
-            std::string value_string(rule + cnt, value_delimiter);
-            value = std::stof(value_string);
-            cnt += value_delimiter + 1;
+            const auto index_end = rule.find(']', 2);
+            if (index_end == rule.npos || index_end + 2 >= rule.size())
+                return ESP_ERR_INVALID_ARG;
 
-            if (rule_size - cnt < T) {
+            uint8_t port_index = 0;
+            const auto operation = rule[index_end + 1];
+            if (!parse_rule_port_index(rule.substr(2, index_end - 2), port_index) ||
+                    std::string_view("=!>g<l?").find(operation) == rule.npos)
+                return ESP_ERR_INVALID_ARG;
+
+            const auto value_start = index_end + 2;
+            const auto value_end = rule.find(',', value_start);
+            if (value_end == rule.npos || value_end == value_start)
+                return ESP_ERR_INVALID_ARG;
+
+            const auto value_view = rule.substr(value_start, value_end - value_start);
+            if (value_view.find_first_not_of("0123456789.+-eE") != rule.npos)
+                return ESP_ERR_INVALID_ARG;
+
+            const std::string value_text(value_view);
+            char *end = nullptr;
+            const auto threshold = std::strtof(value_text.c_str(), &end);
+            if (end != value_text.c_str() + value_text.size() || !std::isfinite(threshold))
+                return ESP_ERR_INVALID_ARG;
+
+            const auto uid = rule.substr(value_end + 1);
+            if (uid.empty() || uid.size() > T)
                 return ESP_ERR_INVALID_SIZE;
-            }
+            if (uid.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != rule.npos)
+                return ESP_ERR_INVALID_ARG;
 
-            memcpy(target, rule + cnt, T);
-            target[T] = '\0';
-
+            port.type = static_cast<port_type_t>(rule[0]);
+            port.index = port_index;
+            op = static_cast<unary_op_t>(operation);
+            value = threshold;
+            memset(target, 0, sizeof(target));
+            memcpy(target, uid.data(), uid.size());
             return ESP_OK;
         }
     };
@@ -353,7 +382,7 @@ namespace clab::iot_services
         unary_rule_t<T>     rules[N];
         port_def_t          action;
 
-        /// @brief Initialize empty
+        /// @brief Initialize empty.
         combined_rule_t() {
             memset(this, 0, sizeof(combined_rule_t));
         };
@@ -362,39 +391,42 @@ namespace clab::iot_services
             return N;
         }
 
-        /// @brief Initializates from string.
-        /// @param crule "{<unary_rule(0)>;<unary_rule(1)>;...<unary_rule(N-1)>}<port_type><port_index>" 
-        /// (e.g. "{d[0]=1,XXXXXXXXXXXXXXX1;v[0]=1.22,XXXXXXXXXXXXXXX2}r0")
-        esp_err_t parse_from(const char *crule) {
-            size_t cnt = 0;
-            size_t crule_size = strlen(crule);
+        /// @brief Parse exactly N semicolon-separated condition slots and one output action.
+        /// @note An empty slot remains inactive and occupies its original position.
+        esp_err_t parse_from(std::string_view text) {
+            while (!text.empty() && text.back() == '\0')
+                text.remove_suffix(1);
 
-            cnt += 1;
+            if (text.size() < 4 || text.front() != '{')
+                return ESP_ERR_INVALID_ARG;
+
+            const auto close = text.find('}');
+            if (close == text.npos || text.size() - close < 3)
+                return ESP_ERR_INVALID_ARG;
+
+            combined_rule_t<N, T> parsed;
+            const auto action_type = static_cast<port_type_t>(text[close + 1]);
+            if ((action_type != port_type_t::RELAY && action_type != port_type_t::LATCH) ||
+                    !parse_rule_port_index(text.substr(close + 2), parsed.action.index))
+                return ESP_ERR_INVALID_ARG;
+
+            auto conditions = text.substr(1, close - 1);
             for (size_t k = 0; k < N; k++) {
-                std::string_view crule_view(crule + cnt);
-                auto delimiter = crule_view.find(k < N - 1 ? ';' : '}');
-                if (delimiter == crule_view.npos) {
+                const auto separator = conditions.find(';');
+                const bool last = k == N - 1;
+                if ((separator == text.npos) != last)
                     return ESP_ERR_INVALID_ARG;
-                }
 
-                rules[k] = unary_rule_t<T>();
+                const auto result = parsed.rules[k].parse_from(conditions.substr(0, separator));
+                if (result != ESP_OK)
+                    return result;
 
-                if (delimiter > 1) {
-                    esp_err_t result = rules[k].parse_from(crule + cnt);
-                    if (result != ESP_OK)   
-                        return result;
-                }
-                
-                cnt += delimiter + 1;
+                if (!last)
+                    conditions.remove_prefix(separator + 1);
             }
 
-            if (crule_size - cnt < 2)
-                return ESP_ERR_INVALID_SIZE;
-
-            action.type = static_cast<port_type_t>(crule[cnt]);
-            cnt += 1;
-            action.index = atoi(crule + cnt);
-
+            parsed.action.type = action_type;
+            *this = parsed;
             return ESP_OK;
         }
     };

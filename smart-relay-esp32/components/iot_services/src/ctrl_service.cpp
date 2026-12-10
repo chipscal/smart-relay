@@ -198,18 +198,20 @@ namespace clab::iot_services {
         }
 
         // --------------------- control_rules:
+        uint8_t encoded_rule[RULE_BASE64_MAX_SIZE];
         for (int k = 0; k < control_rules.size(); k++) {
             char key_buf[8];
             snprintf(key_buf, 8, "rule%d", k);
 
             control_rules[k] = clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE>();
            
-            if (init_from_storage && clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, key_buf, (char *)buffer, sizeof(buffer), &out_size) == ESP_OK) {
-                ESP_LOGI(TAG, "Founded setting \"%s\":%.*s - size: %u", key_buf, out_size, buffer, out_size);
+            if (init_from_storage && clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, key_buf,
+                    reinterpret_cast<char *>(encoded_rule), sizeof(encoded_rule), &out_size) == ESP_OK) {
+                ESP_LOGI(TAG, "Loading stored rule %d (%u bytes)", k, static_cast<unsigned int>(out_size));
 
-                if (mbedtls_base64_decode(prop_value_buffer, sizeof(prop_value_buffer), &prop_size, buffer, out_size) == 0) {
-                    prop_value_buffer[out_size] = '\0';
-                    if (control_rules[k].parse_from((char *)prop_value_buffer) != ESP_OK) {
+                if (mbedtls_base64_decode(prop_value_buffer, RULE_TEXT_MAX_SIZE, &prop_size, encoded_rule, out_size) == 0) {
+                    if (control_rules[k].parse_from(std::string_view(
+                            reinterpret_cast<const char *>(prop_value_buffer), prop_size)) != ESP_OK) {
                         ESP_LOGE(TAG, "Deserialization error! Ignoring...");
                         memset(&(control_rules[k]), 0, sizeof(clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE>));
                     }
@@ -376,9 +378,9 @@ namespace clab::iot_services {
     }
 
     esp_err_t ctrl_rule_set(size_t idx, clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE> &rule){
-        if (idx > control_rules.size()) {
-            ESP_LOGE(TAG, "Rule[%d] outside of bounds, ignoring...", idx);
-            return ESP_FAIL;
+        if (idx >= control_rules.size()) {
+            ESP_LOGW(TAG, "Rule[%u] outside of bounds", static_cast<unsigned int>(idx));
+            return ESP_ERR_INVALID_ARG;
         }
         
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);

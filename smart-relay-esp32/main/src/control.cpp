@@ -12,6 +12,7 @@
 #include <string_view>
 #include <array>
 #include <algorithm>
+#include <charconv>
 
 #include "iot_services/iot_services.h"
 #include "iot_services/rtc_service.h"
@@ -31,6 +32,25 @@ namespace clab::iot_services {
 }
 
 namespace clab::plugins {
+
+    static constexpr std::string_view rule_prefix = "rule";
+    static constexpr std::string_view rule_limits_alias = "rule_limits";
+    static constexpr std::string_view program_prefix = "prog";
+    static constexpr std::string_view program_limits_alias = "program_limits";
+    static constexpr size_t program_max_slots = 32;
+
+    static_assert(CONFIG_IOT_CRULE_MAX > 0 && CONFIG_IOT_CRULE_MAX <= clab::iot_services::RULE_MAX_SLOTS);
+    static_assert(CONFIG_IOT_CRULE_SIZE > 0 && CONFIG_IOT_CRULE_SIZE <= clab::iot_services::RULE_MAX_CONDITIONS);
+    static_assert(CONFIG_IOT_PROGRAM_MAX >= 0 && CONFIG_IOT_PROGRAM_MAX <= program_max_slots);
+
+    static bool try_get_slot(std::string_view suffix, size_t slot_count, size_t &slot) {
+        if (suffix.empty() || (suffix.size() > 1 && suffix.front() == '0'))
+            return false;
+
+        const auto end = suffix.data() + suffix.size();
+        const auto parsed = std::from_chars(suffix.data(), end, slot);
+        return parsed.ec == std::errc{} && parsed.ptr == end && slot < slot_count;
+    }
 
     TaskHandle_t    control_task_handle             = NULL;
     uint32_t        control_task_loop_cnt           = 0;
@@ -328,20 +348,21 @@ namespace clab::plugins {
 
         }
 
-        if (alias_string.starts_with("rule")) {
-            if (mbedtls_base64_decode(decoded_buffer, sizeof(decoded_buffer), &decoded_size, 
+        if (alias_string.starts_with(rule_prefix)) {
+            size_t idx = 0;
+            if (!try_get_slot(std::string_view(alias_string).substr(rule_prefix.size()), CONFIG_IOT_CRULE_MAX, idx)) {
+                ESP_LOGW(TAG, "Ignoring property write for an invalid rule slot");
+                return;
+            }
+
+            if (mbedtls_base64_decode(decoded_buffer, clab::iot_services::RULE_TEXT_MAX_SIZE, &decoded_size,
                     (const unsigned char *)payload, payload_size) != 0) {
                 ESP_LOGE(TAG, "Malformed or too big message!");
                 return;
             }
-            decoded_buffer[decoded_size] = '\0';
-
-            auto suffix = alias_string.substr(4);
-            auto idx = static_cast<uint8_t>(std::stod(suffix));
-
-            clab::iot_services::combined_rule_t<4, 14> received_rule;
-            
-            if (received_rule.parse_from((char *)decoded_buffer) == ESP_OK) {
+            clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE> received_rule;
+            if (received_rule.parse_from(std::string_view(
+                    reinterpret_cast<const char *>(decoded_buffer), decoded_size)) == ESP_OK) {
 
                 esp_err_t result = clab::iot_services::ctrl_rule_set(idx, received_rule);
                 if (result != ESP_OK) {
@@ -426,7 +447,8 @@ namespace clab::plugins {
         }
         else if (cmd_string.compare("query") == 0) {
             do_ack = false;
-            size_t out_size;
+            size_t out_size = 0;
+            uint8_t property_buffer[clab::iot_services::RULE_BASE64_MAX_SIZE + 1];
 
             bool property_valid = true;
             if (decoded_encoded_size - sizeof(uint32_t) + 1 > sizeof(key_buffer)) {
@@ -440,8 +462,29 @@ namespace clab::plugins {
                 ESP_LOGI(TAG, "Requested property: %s", key_buffer);
             } 
 
-            if (property_valid && clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, key_buffer, (char *)decode_encode_buffer, sizeof(decode_encode_buffer), &out_size) == ESP_OK) {
-                result = comm_pub_message(topic_buffer, decode_encode_buffer, out_size);
+            bool property_found = false;
+            if (property_valid) {
+                const std::string_view alias(key_buffer);
+                size_t slot = 0;
+                if (alias == rule_limits_alias) {
+                    const uint8_t limits[] = {CONFIG_IOT_CRULE_MAX, CONFIG_IOT_CRULE_SIZE};
+                    property_found = mbedtls_base64_encode(property_buffer, sizeof(property_buffer),
+                            &out_size, limits, sizeof(limits)) == 0;
+                } else if (alias == program_limits_alias) {
+                    const uint8_t limits[] = {CONFIG_IOT_PROGRAM_MAX};
+                    property_found = mbedtls_base64_encode(property_buffer, sizeof(property_buffer),
+                            &out_size, limits, sizeof(limits)) == 0;
+                } else if ((!alias.starts_with(rule_prefix) ||
+                            try_get_slot(alias.substr(rule_prefix.size()), CONFIG_IOT_CRULE_MAX, slot)) &&
+                           (!alias.starts_with(program_prefix) ||
+                            try_get_slot(alias.substr(program_prefix.size()), CONFIG_IOT_PROGRAM_MAX, slot))) {
+                    property_found = clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE,
+                            key_buffer, reinterpret_cast<char *>(property_buffer), sizeof(property_buffer), &out_size) == ESP_OK;
+                }
+            }
+
+            if (property_found) {
+                result = comm_pub_message(topic_buffer, property_buffer, out_size);
                 if (result != ESP_OK) {
                     ESP_LOGE(TAG, "Cannot pub telemetry!");
                     return;
