@@ -438,16 +438,15 @@ namespace clab::iot_services
         /// @brief Active relay definition.
         uint32_t    relay_mask;
 
-        /// @brief Start timestamp.
+        /// @brief Inclusive start timestamp in UTC Unix seconds.
         uint32_t    start_ts;
-        /// @brief End timestamp.
-        /// @note if actual_ts > end_ts program will not activate anymore.
+        /// @brief Exclusive end timestamp in UTC Unix seconds.
         uint32_t    end_ts;
 
         /// @brief Activation time in seconds.
         uint32_t    duration;
         /// @brief Idle time in seconds.
-        /// @note if positive, the program will activate again after <idle> seconds.
+        /// @note Zero runs the active window once. A positive value separates consecutive active windows.
         uint32_t    idle;
 
 
@@ -471,10 +470,18 @@ namespace clab::iot_services
             return latch_mask == 0 && relay_mask == 0;
         }
 
-        /// @brief Compute the porogram period.
-        /// @return the period or UINT32_MAX if idle is 0;
-        inline uint32_t period() {
-            return idle > 0 ? duration + idle : UINT32_MAX;
+        /// @brief Determine whether the program requests its outputs at a UTC Unix timestamp.
+        /// @note The first active window begins at start_ts. The duration and program end are exclusive.
+        constexpr bool is_active_at(uint32_t actual_ts) const {
+            if (duration == 0 || actual_ts < start_ts || actual_ts >= end_ts)
+                return false;
+
+            const auto elapsed = actual_ts - start_ts;
+            if (idle == 0)
+                return elapsed < duration;
+
+            const auto cycle = static_cast<uint64_t>(duration) + idle;
+            return elapsed % cycle < duration;
         }
 
         /// @brief Initializates from string.

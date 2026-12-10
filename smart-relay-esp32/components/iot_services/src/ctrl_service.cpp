@@ -152,7 +152,7 @@ namespace clab::iot_services {
             }
         }
 
-        // --------------------- control_rules:
+        // --------------------- programs:
         for (int k = 0; k < programs.size(); k++) {
             char key_buf[8];
             snprintf(key_buf, 8, "prog%d", k);
@@ -162,8 +162,8 @@ namespace clab::iot_services {
             if (init_from_storage && clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, key_buf, (char *)buffer, sizeof(buffer), &out_size) == ESP_OK) {
                 ESP_LOGI(TAG, "Founded setting \"%s\":%.*s - size: %u", key_buf, out_size, buffer, out_size);
 
-                if (mbedtls_base64_decode(prop_value_buffer, sizeof(prop_value_buffer), &prop_size, buffer, out_size) == 0) {
-                    prop_value_buffer[out_size] = '\0';
+                if (mbedtls_base64_decode(prop_value_buffer, sizeof(prop_value_buffer) - 1, &prop_size, buffer, out_size) == 0) {
+                    prop_value_buffer[prop_size] = '\0';
                     if (programs[k].parse_from((char *)prop_value_buffer) != ESP_OK) {
                         ESP_LOGE(TAG, "Deserialization error! Ignoring...");
                         memset(&(programs[k]), 0, sizeof(clab::iot_services::dev_program_t));
@@ -664,29 +664,6 @@ namespace clab::iot_services {
         return to_ret;
     }
 
-    void ctrl_program_loop(uint32_t actual_ts, dev_status_t &status, des_status_t &des_status, int k) {
-        
-        if (programs[k].end_ts > actual_ts && actual_ts >= programs[k].start_ts) {
-
-            auto relative_ts = actual_ts % programs[k].period();
-
-            if (relative_ts <= programs[k].duration) {
-                ESP_LOGI(TAG, "Prog[%d] active!", k);
-  
-                for (int idx = 0; idx < 32; idx++) {
-                    if (programs[k].latch_status(idx)) {
-                        des_status.latch_status(idx, true);
-                    }
-    
-                    if (programs[k].relay_status(idx)) {
-                        des_status.relay_status(idx, true);
-                    }
-                }
-            }
-
-        }
-    }
-
     esp_err_t ctrl_loop(uint32_t actual_ts, dev_status_t &status, des_status_t &overrides, 
             des_status_t *out_logic, bool output_enabled) {
 
@@ -700,8 +677,14 @@ namespace clab::iot_services {
         desired.relay_mask  |= rules_action.relay_mask;
         // desired.led_mask    |= rules_action.led_mask;
 
-        for (int k = 0; k < programs.size(); k++) 
-            ctrl_program_loop(actual_ts, status, desired, k);
+        for (size_t k = 0; k < programs.size(); k++) {
+            const auto &program = programs[k];
+            if (program.is_active_at(actual_ts)) {
+                ESP_LOGI(TAG, "Prog[%u] active!", static_cast<unsigned int>(k));
+                desired.latch_mask |= program.latch_mask;
+                desired.relay_mask |= program.relay_mask;
+            }
+        }
         
         esp_err_t result = ctrl_port_loop(actual_ts, status, desired, out_logic, output_enabled);
         if (result != ESP_OK) {
