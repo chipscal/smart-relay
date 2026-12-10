@@ -107,36 +107,13 @@ public partial class SetProgramModal : ContentPage, INotifyPropertyChanged
         BindableProperty.Create(
             nameof(ActiveOutputs),
             typeof(ObservableCollection<DeviceTags>),
-            typeof(SetProgramModal),
-            default(ObservableCollection<DeviceTags>),
-            propertyChanged: OnDeviceStatusChanged);
+            typeof(SetProgramModal));
 
     public ObservableCollection<DeviceTags> ActiveOutputs
     {
         get => (ObservableCollection<DeviceTags>)GetValue(ActiveOutputsProperty);
         set => SetValue(ActiveOutputsProperty, value);
     }
-
-    private static void OnDeviceStatusChanged(BindableObject bindable, object oldValue, object newValue)
-    {
-        if (bindable is SetProgramModal control && newValue is ObservableCollection<DeviceTags> newCollection)
-        {
-            control.ActiveOutputsCollection.ItemsSource = newCollection;
-        }
-    }
-
-    
-    private DeviceTags? _selectedOutput;
-    public DeviceTags? SelectedOutput
-    {
-        get => _selectedOutput;
-        set
-        {
-            _selectedOutput = value;
-            OnPropertyChanged();
-        }
-    }
-
 
     public SetProgramModal(AppState appState)
     {
@@ -225,10 +202,9 @@ public partial class SetProgramModal : ContentPage, INotifyPropertyChanged
 
     private void OnDeleteOutputClicked(object sender, EventArgs e)
     {
-        if (SelectedOutput != null)
+        if (sender is ImageButton { CommandParameter: DeviceTags output })
         {
-            ActiveOutputs.Remove(SelectedOutput.Value);
-            SelectedOutput = null;
+            ActiveOutputs.Remove(output);
             RefreshChannels();
         }
 	}

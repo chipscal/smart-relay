@@ -2,7 +2,10 @@
 <?xaml-comp compile="true" ?>
 <ResourceDictionary 
     xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
-    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+    xmlns:common="clr-namespace:Clab.Smart.Relay.App.Common">
+
+    <common:EditorWidthConverter x:Key="EditorWidthConverter" />
 
     <Style x:Key="DeviceEditorLayout" TargetType="VerticalStackLayout">
         <Setter Property="Grid.Row" Value="1" />
@@ -10,27 +13,14 @@
     </Style>
 
     <Style x:Key="AdaptiveDeviceEditorLayout" TargetType="VerticalStackLayout" BasedOn="{StaticResource DeviceEditorLayout}">
-        <Setter Property="VisualStateManager.VisualStateGroups">
-            <VisualStateGroupList>
-                <VisualStateGroup>
-                    <VisualState x:Name="Narrow">
-                        <VisualState.StateTriggers>
-                            <AdaptiveTrigger MinWindowWidth="0" />
-                        </VisualState.StateTriggers>
-                    </VisualState>
-                    <VisualState x:Name="Wide">
-                        <VisualState.StateTriggers>
-                            <AdaptiveTrigger MinWindowWidth="600" />
-                        </VisualState.StateTriggers>
-                        <VisualState.Setters>
-                            <Setter Property="Grid.Column" Value="1" />
-                            <Setter Property="Grid.ColumnSpan" Value="1" />
-                            <Setter Property="MaximumWidthRequest" Value="640" />
-                        </VisualState.Setters>
-                    </VisualState>
-                </VisualStateGroup>
-            </VisualStateGroupList>
-        </Setter>
+        <Style.Triggers>
+            <DataTrigger TargetType="VerticalStackLayout" Value="True"
+                         Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=Width, Converter={StaticResource EditorWidthConverter}}">
+                <Setter Property="Grid.Column" Value="1" />
+                <Setter Property="Grid.ColumnSpan" Value="1" />
+                <Setter Property="MaximumWidthRequest" Value="640" />
+            </DataTrigger>
+        </Style.Triggers>
     </Style>
 
     <Style TargetType="ActivityIndicator">

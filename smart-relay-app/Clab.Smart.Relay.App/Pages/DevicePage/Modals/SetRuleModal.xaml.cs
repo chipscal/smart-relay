@@ -134,7 +134,7 @@ namespace Clab.Smart.Relay.App
 
         private void OnDeleteConditionClicked(object sender, EventArgs e)
         {
-            if (ConditionsCollection.SelectedItem is DeviceUnaryConditionInfo condition)
+            if (sender is ImageButton { CommandParameter: DeviceUnaryConditionInfo condition })
             {
                 Conditions.Remove(condition);
                 RefreshChannels();

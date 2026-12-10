@@ -55,35 +55,17 @@
                                     Clicked="OnAddConditionClicked">
                         </ImageButton>
 
-                        <ImageButton x:Name="DeleteButton"
-                                Source="trash_button_primary.png"
-                                Margin="10,5"
-                                HeightRequest="10"
-                                CornerRadius="20"
-                                Padding="6"
-                                Clicked="OnDeleteConditionClicked">
-                        </ImageButton>
-
-
                     </HorizontalStackLayout>
 
                     
                 </Grid>
 
-                <CollectionView x:Name="ConditionsCollection"
-                        ItemsSource="{Binding Conditions}"
-                        SelectionMode="Single"
-                        Margin="5">
-
-                    <CollectionView.ItemsLayout>
-                        <LinearItemsLayout Orientation="Vertical" />
-                    </CollectionView.ItemsLayout>
-
-                    <CollectionView.ItemTemplate>
+                <VerticalStackLayout BindableLayout.ItemsSource="{Binding Conditions}" Margin="5">
+                    <BindableLayout.ItemTemplate>
                         <DataTemplate>
                             <Border Padding="10"
                                     Margin="5">
-                                <Grid RowDefinitions="*,*,*" ColumnDefinitions="2*,3*,5*">
+                                <Grid RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
                                     <Border Grid.Row="0" Grid.RowSpan="3" Grid.Column="0"
                                             Background="{StaticResource Primary}"
                                             Stroke="{StaticResource Secondary}"
@@ -147,11 +129,18 @@
                                             HorizontalOptions="End"
                                             VerticalOptions="Center"
                                             FontAutoScalingEnabled="True"/>
+
+                                    <ImageButton Grid.Column="3" Grid.RowSpan="3"
+                                                 Source="trash_button_primary.png"
+                                                 HeightRequest="44" WidthRequest="44" Padding="10"
+                                                 VerticalOptions="Center"
+                                                 SemanticProperties.Description="Remove condition"
+                                                 CommandParameter="{Binding .}" Clicked="OnDeleteConditionClicked" />
                                 </Grid>
                             </Border>
                         </DataTemplate>
-                    </CollectionView.ItemTemplate>
-                </CollectionView>
+                    </BindableLayout.ItemTemplate>
+                </VerticalStackLayout>
 
                 <Grid 
                     RowDefinitions="*,*" ColumnDefinitions="*,0.5*,*">
