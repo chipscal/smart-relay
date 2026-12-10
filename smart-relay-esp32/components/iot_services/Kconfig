@@ -43,6 +43,7 @@ menu "IoT Service"
 
     config IOT_PROGRAM_MAX
         int "Max device programs"
+        range 0 32
         default 8
         help 
             Number of maximum simu device supporltaneous program the divece supports

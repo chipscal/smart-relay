@@ -244,6 +244,21 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         }
     }
 
+    internal int GetProgramSlotCount()
+    {
+        var maxSlots = DeviceTags.PROG32 - DeviceTags.PROG1 + 1;
+        lock (_stateLock)
+        {
+            Span<byte> limit = stackalloc byte[1];
+            if (Properties.TryGetValue(DeviceTags.PROGRAM_LIMITS, out var property) && property.Value != null &&
+                    Convert.TryFromBase64String(property.Value, limit, out var size) && size == limit.Length &&
+                    limit[0] <= maxSlots)
+                return limit[0];
+
+            return maxSlots;
+        }
+    }
+
     internal bool CanEditTimingProperty(DeviceTags tag)
     {
         lock (_stateLock)

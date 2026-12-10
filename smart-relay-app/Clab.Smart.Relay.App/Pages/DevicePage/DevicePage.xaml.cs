@@ -218,21 +218,23 @@ namespace Clab.Smart.Relay.App
                 if (!_appState.CanOpenDevice(device))
                     return;
 
-                await device.TryQueryProperty(DeviceTags.RULE_LIMITS, cancellationToken);
+                await Task.WhenAll(device.TryQueryProperty(DeviceTags.RULE_LIMITS, cancellationToken),
+                        device.TryQueryProperty(DeviceTags.PROGRAM_LIMITS, cancellationToken));
                 var (ruleSlots, _) = device.GetRuleLimits();
+                var programSlots = device.GetProgramSlotCount();
                 var knownTags = device.Properties.Keys.ToHashSet();
-                var firstRule = DeviceTags.RULE1;
-                var endRule = firstRule + ruleSlots;
-                var tags = new List<DeviceTags>(knownTags.Where(tag => tag != DeviceTags.RULE_LIMITS &&
-                        (tag < endRule || tag > DeviceTags.RULE32)));
-                var programSlots = DeviceTags.PROG32 - DeviceTags.PROG1 + 1;
+                var endRule = DeviceTags.RULE1 + ruleSlots;
+                var endProgram = DeviceTags.PROG1 + programSlots;
+                var tags = new List<DeviceTags>(knownTags.Where(tag => tag is not (DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS) &&
+                        (tag < endRule || tag > DeviceTags.RULE32) &&
+                        (tag < endProgram || tag > DeviceTags.PROG32)));
                 for (int k = 0; k < Math.Max(programSlots, ruleSlots); k++)
                 {
                     var program = DeviceTags.PROG1 + k;
                     if (k < programSlots && !knownTags.Contains(program))
                         tags.Add(program);
 
-                    var rule = firstRule + k;
+                    var rule = DeviceTags.RULE1 + k;
                     if (k < ruleSlots && !knownTags.Contains(rule))
                         tags.Add(rule);
                 }
