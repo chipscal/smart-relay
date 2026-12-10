@@ -85,7 +85,7 @@ namespace Clab.Smart.Relay.App
             var idle = _saveCancellation == null && !_isPickingOutput;
             ClockLabel.Text = _device.TelemetryClock is { } clock
                     ? $"Relay time at last telemetry: {clock.ToLocalTime():G}"
-                    : string.Empty;
+                    : channels != null ? "Waiting for the relay clock to synchronize." : string.Empty;
             ClockLabel.IsVisible = ClockLabel.Text.Length > 0;
             ChannelStatus.Text = channels switch
             {

@@ -1,4 +1,5 @@
 #include "plugin/comm.h"
+#include "plugin/network_time.h"
 
 #include "esp_system.h"
 #include "esp_log.h"
@@ -214,11 +215,6 @@ namespace clab::plugins {
         return ESP_OK;
     }
 
-    esp_err_t comm_refresh_rtc() {
-
-        return ESP_OK;
-    }
-
     esp_err_t comm_pub_message(const char *topic, const uint8_t *payload, size_t payload_size) {
 
         int msg_id = esp_mqtt_client_publish(comm_mqtt_client_handle, topic, (const char *)(payload), payload_size, 0, 0);
@@ -241,7 +237,7 @@ namespace clab::plugins {
             return result;
         }
 
-        uint32_t timestamp = clab::iot_services::rtc_get_utc();
+        uint32_t timestamp = network_time_is_synchronized() ? clab::iot_services::rtc_get_utc() : 0;
         if (!clab::iot_services::is_little_endian()) {
             timestamp = clab::iot_services::swap_uint32(timestamp);
         }

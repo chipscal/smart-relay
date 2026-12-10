@@ -320,7 +320,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
             Array.Reverse(buffer, 0, sizeof(uint));
         
         var ts = BitConverter.ToUInt32(buffer);
-        var publishDate = DateTime.UnixEpoch.AddSeconds(ts);
+        var publishDate = ts == 0 ? DateTime.UtcNow : DateTime.UnixEpoch.AddSeconds(ts);
 
         // 1st DWORD
         byte hRev               = decoded[offset];
@@ -600,7 +600,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         }
 
         _restoredTelemetry = null;
-        _telemetryClock = publishDate;
+        _telemetryClock = ts == 0 ? null : publishDate;
         _lastSeen = DateTimeOffset.UtcNow;
         Volatile.Write(ref _lastTelemetryTimestamp, Stopwatch.GetTimestamp());
     }

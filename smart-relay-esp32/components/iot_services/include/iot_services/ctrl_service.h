@@ -60,7 +60,8 @@ namespace clab::iot_services {
     esp_err_t ctrl_rules_eval(const char *sender, const uint8_t *payload, size_t payload_size);
 
     /// @brief Executes control loop logic.
-    /// @param actual_ts actual timestamp 
+    /// @param program_ts UTC Unix seconds, or zero to suspend timed programs
+    /// @param uptime Monotonic uptime in seconds for output delays
     /// @param status device status report
     /// @param overrides used to force outputs
     /// @param out_logic if not NULL the output actual status is reported here (usefull for test)
@@ -68,7 +69,7 @@ namespace clab::iot_services {
     /// @return ESP_OK on success.
     /// @note this function is MILDLY thread safe, i.e. programs or control parameters can be modified or used from control logic
     /// one task at time, but ONLY one task should call periodically this function as the usage of an internal status is involved.
-    esp_err_t        ctrl_loop(uint32_t actual_ts, dev_status_t &status, des_status_t &overrides, 
+    esp_err_t        ctrl_loop(uint32_t program_ts, uint32_t uptime, dev_status_t &status, des_status_t &overrides,
             des_status_t *out_logic = NULL, bool output_enabled = true);
 
     

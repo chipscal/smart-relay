@@ -671,7 +671,7 @@ namespace clab::iot_services {
         return to_ret;
     }
 
-    esp_err_t ctrl_loop(uint32_t actual_ts, dev_status_t &status, des_status_t &overrides, 
+    esp_err_t ctrl_loop(uint32_t program_ts, uint32_t uptime, dev_status_t &status, des_status_t &overrides,
             des_status_t *out_logic, bool output_enabled) {
 
         des_status_t desired;
@@ -686,14 +686,14 @@ namespace clab::iot_services {
 
         for (size_t k = 0; k < programs.size(); k++) {
             const auto &program = programs[k];
-            if (program.is_active_at(actual_ts)) {
+            if (program_ts != 0 && program.is_active_at(program_ts)) {
                 ESP_LOGI(TAG, "Prog[%u] active!", static_cast<unsigned int>(k));
                 desired.latch_mask |= program.latch_mask;
                 desired.relay_mask |= program.relay_mask;
             }
         }
         
-        esp_err_t result = ctrl_port_loop(actual_ts, status, desired, out_logic, output_enabled);
+        esp_err_t result = ctrl_port_loop(uptime, status, desired, out_logic, output_enabled);
         if (result != ESP_OK) {
             ESP_LOGE(TAG, "Port controller logic returned error!");
         }

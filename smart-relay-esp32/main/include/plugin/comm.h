@@ -14,10 +14,6 @@ namespace clab::plugins {
     /// @return ESP_OK if success.
     esp_err_t comm_plugin();
 
-    /// @brief Updateds the RTC actual timestamp via the network provider.
-    /// @return ESP_OK on success.
-    esp_err_t comm_refresh_rtc();
-
     /// @brief Starts the MQTT broker locally.
     /// @return ESP_OK on success.
     esp_err_t comm_mqtt_broker_start();

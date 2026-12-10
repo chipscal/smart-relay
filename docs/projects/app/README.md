@@ -13,6 +13,8 @@
 
 Open **Wi-Fi setup** from the app menu to configure a nearby relay over Bluetooth before connecting to MQTT. Select the relay by UID, enter its SSID and password, and save. Use an empty password for an open network. First setup uses the shared initial PIN. The app generates and saves the device PIN in platform secure storage. Use **Show saved Bluetooth PIN** to pair another app installation. The public initial PIN allows a nearby client to claim an unconfigured board, so perform initial setup in a controlled environment.
 
+After Wi-Fi setup, **Set fallback time server** reads the relay's current setting and lets you save a hostname or IPv4 address over BLE. Clear the field to restore the default. The relay restarts after saving. This action works without a broker connection.
+
 ## Source map
 
 | Source | Responsibility |

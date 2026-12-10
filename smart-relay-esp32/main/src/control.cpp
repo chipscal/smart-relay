@@ -2,6 +2,7 @@
 
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "mbedtls/base64.h"
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
@@ -23,6 +24,7 @@
 #include "iot_services/ctrl_service.h"
 #include "iot_services/board.h"
 #include "plugin/comm.h"
+#include "plugin/network_time.h"
 #include <cmath>
 
 static const char *TAG = "plugins::control";
@@ -85,7 +87,8 @@ namespace clab::plugins {
             vTaskDelay(pdMS_TO_TICKS(CONFIG_CONTROL_LOOP_INTERVAL_MILLIS));
 
             esp_err_t result;
-            uint32_t actual_ts = clab::iot_services::rtc_get_utc();
+            const uint32_t program_ts = network_time_is_synchronized() ? clab::iot_services::rtc_get_utc() : 0;
+            const auto uptime = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
 
             // status update
             control_task_loop_cnt++;
@@ -100,7 +103,7 @@ namespace clab::plugins {
             clab::iot_services::ctrl_copy_des_status(latest_o, tmp_latest_o);
 
 
-            result = clab::iot_services::ctrl_loop(actual_ts, actual_status, overrides, &tmp_latest_o);
+            result = clab::iot_services::ctrl_loop(program_ts, uptime, actual_status, overrides, &tmp_latest_o);
             if (result != ESP_OK) {
                 ESP_LOGE(TAG, "Error during ctrl loop!");
                 //TODO: what to do?

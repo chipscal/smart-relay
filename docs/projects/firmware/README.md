@@ -14,7 +14,17 @@ Use the [board selector](../../../smart-relay-esp32/components/iot_services/incl
 2. [`startup_plugin`](../../../smart-relay-esp32/main/src/startup.cpp) initializes the I²C bus, ADC, NVS, RTC, and I/O services. [`comm_plugin`](../../../smart-relay-esp32/main/src/comm.cpp) builds the device UID from the `R1` prefix and the station MAC address. The firmware starts BLE before Wi-Fi and uses the stored profile if one exists.
 3. The DIP switch selects the device's role. If the logical digital input specified by `CONFIG_MAIN_MQTT_BROKER_DIN_CONF_CHANNEL` reads high, `app_main` starts embedded Mosquitto and the UDP discovery server. The device uses its local broker. Otherwise, `app_main` broadcasts for the main device and retries discovery on errors. After a valid reply, it starts the MQTT client with the advertised IPv4 address and TCP port.
 4. [`control_plugin`](../../../smart-relay-esp32/main/src/control.cpp) loads stored settings, subscribes to MQTT commands and device telemetry, and starts the control task. [`ctrl_service.cpp`](../../../smart-relay-esp32/components/iot_services/src/ctrl_service.cpp) applies rules, programs, overrides, and port timing.
-5. The network task runs the periodic telemetry loop. The RTC refresh hook exists, but network time synchronization is still a stub. BLE remains available for setup while Wi-Fi connects, during broker discovery and while the board is online.
+5. The network task starts SNTP when Wi-Fi has an IPv4 address and publishes telemetry periodically after starting MQTT. BLE remains available for setup while Wi-Fi connects, during broker discovery and while the board is online.
+
+## Network time
+
+Each relay uses the first NTP server offered through IPv4 DHCP option 42. If DHCP supplies no server or the server fails to respond, it uses the saved BLE fallback or the firmware default. Set the firmware default in `idf.py menuconfig` under **Main Service → Default NTP fallback server** (`CONFIG_MAIN_NTP_FALLBACK_SERVER`). The reference value is `time.windows.com`. This works for both broker and client relays. In an installation without Internet access, advertise a reachable LAN time server through DHCP or set its address as the fallback.
+
+After synchronization, the serial log reports the Unix timestamp and identifies the responding source. For the fallback, the log includes the hostname or IPv4 address in use.
+
+The firmware enables DHCP-based time-server discovery before connecting to Wi-Fi. For an existing local `sdkconfig`, verify that **Component config → LWIP → SNTP** enables obtaining the NTP server from DHCP, allows at least two SNTP server slots and accepts one DHCP server. The checked-in defaults provide this configuration for new builds.
+
+Scheduled programs remain paused until the first successful SNTP synchronization of each boot. Telemetry and, when MQTT is available, rules and overrides continue to work. A later refresh failure preserves the running clock and SNTP keeps retrying. Programs evaluate UTC and relay or latch delays use monotonic uptime, so adjusting the clock leaves elapsed output delays intact.
 
 ## Wi-Fi provisioning
 
@@ -27,8 +37,11 @@ The first successful profile includes a new Bluetooth PIN and a new BLE identity
 | Service | `fc5820b0-0d4a-4873-9022-1de995f67110` |
 | Command | `fc5820b0-0d4a-4873-9022-1de995f67111`. An authenticated read returns version byte `1`. Each write has a one-byte offset followed by 1–19 bytes of the frame. Offset zero starts a new frame. |
 | Status | `fc5820b0-0d4a-4873-9022-1de995f67112`. Three bytes carry version, configured flag and result. Result values are `0` ready, `1` applying, `2` saved, `3` Wi-Fi failed and `4` storage failed. |
+| Fallback time server | `fc5820b0-0d4a-4873-9022-1de995f67113`. Available on a configured relay over an authenticated encrypted link. A read returns the current ASCII hostname or IPv4 address. A write uses the command characteristic's offset framing with a one-byte server length followed by 0–253 ASCII bytes. Zero length restores the default. |
 
 The command frame contains the version byte, SSID byte length, password byte length, four-byte little-endian replacement PIN, then the SSID and password in UTF-8. Send 1–32 SSID bytes, and either zero password bytes for an open network, 8–63 password bytes, or 64 hexadecimal digits. Send `0xffffffff` as the replacement PIN when updating an already configured board. Read the status characteristic for the result of the Wi-Fi attempt.
+
+A fallback-server write uses the same status characteristic for confirmation. The relay saves the override separately from the Wi-Fi profile and restarts after reporting success. An empty value deletes the override so the relay uses the default from its current firmware.
 
 ## Source map
 

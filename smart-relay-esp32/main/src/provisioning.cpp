@@ -12,8 +12,10 @@
 #include "host/ble_store.h"
 #include "iot_services/wifi_service.h"
 #include "nvs.h"
+#include "plugin/network_time.h"
 
 using namespace clab::iot_services;
+using clab::plugins::time_server_capacity;
 
 static constexpr uint32_t INITIAL_PASSKEY = 762801;
 static constexpr uint8_t PROTOCOL_VERSION = 1;
@@ -29,6 +31,8 @@ static const ble_uuid128_t command_uuid =
         BLE_UUID128_INIT(0x11,0x71,0xf6,0x95,0xe9,0x1d,0x22,0x90,0x73,0x48,0x4a,0x0d,0xb0,0x20,0x58,0xfc);
 static const ble_uuid128_t status_uuid =
         BLE_UUID128_INIT(0x12,0x71,0xf6,0x95,0xe9,0x1d,0x22,0x90,0x73,0x48,0x4a,0x0d,0xb0,0x20,0x58,0xfc);
+static const ble_uuid128_t time_server_uuid =
+        BLE_UUID128_INIT(0x13,0x71,0xf6,0x95,0xe9,0x1d,0x22,0x90,0x73,0x48,0x4a,0x0d,0xb0,0x20,0x58,0xfc);
 
 enum provisioning_status_t : uint8_t {
     READY,
@@ -50,9 +54,12 @@ struct wifi_profile_t {
 static wifi_profile_t saved_profile;
 static bool has_settings;
 static QueueHandle_t requests;
+static QueueHandle_t time_server_requests;
 static std::atomic<provisioning_status_t> status {READY};
 static uint8_t frame[MAX_FRAME_SIZE];
 static size_t received_size;
+static uint8_t time_server_frame[time_server_capacity];
+static size_t time_server_received_size;
 
 static bool valid_credentials(const wifi_profile_t &profile) {
     if (profile.ssid_size == 0 || profile.ssid_size > sizeof(profile.ssid) ||
@@ -75,6 +82,9 @@ static bool valid_credentials(const wifi_profile_t &profile) {
 esp_err_t provisioning_init(void) {
     requests = xQueueCreate(1, sizeof(wifi_profile_t));
     if (!requests)
+        return ESP_ERR_NO_MEM;
+    time_server_requests = xQueueCreate(1, time_server_capacity);
+    if (!time_server_requests)
         return ESP_ERR_NO_MEM;
 
     nvs_handle_t handle;
@@ -118,6 +128,7 @@ uint32_t provisioning_passkey(void) {
 
 void provisioning_disconnected(void) {
     received_size = 0;
+    time_server_received_size = 0;
     memset(frame, 0, sizeof(frame));
 }
 
@@ -196,6 +207,53 @@ static int access_command(uint16_t conn, uint16_t attr, struct ble_gatt_access_c
     return 0;
 }
 
+static int access_time_server(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *context, void *arg) {
+    if (!has_settings)
+        return BLE_ATT_ERR_UNLIKELY;
+
+    char server[time_server_capacity] = {};
+    if (context->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        if (clab::plugins::network_time_get_server(server) != ESP_OK)
+            return BLE_ATT_ERR_UNLIKELY;
+        return os_mbuf_append(context->om, server, strlen(server)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+
+    if (!provisioning_accepts_connection())
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+
+    uint8_t fragment[20];
+    uint16_t size;
+    if (ble_hs_mbuf_to_flat(context->om, fragment, sizeof(fragment), &size) != 0 || size < 2)
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+
+    const auto offset = fragment[0];
+    if (offset == 0)
+        time_server_received_size = 0;
+    if (offset != time_server_received_size || offset + size - 1 > sizeof(time_server_frame))
+        return BLE_ATT_ERR_INVALID_OFFSET;
+
+    memcpy(time_server_frame + offset, fragment + 1, size - 1);
+    time_server_received_size += size - 1;
+    const auto server_size = time_server_frame[0];
+    const size_t expected_size = 1 + server_size;
+    if (expected_size > sizeof(time_server_frame) || time_server_received_size > expected_size)
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    if (time_server_received_size < expected_size)
+        return 0;
+
+    time_server_received_size = 0;
+    if (!clab::plugins::network_time_server_is_valid(time_server_frame + 1, server_size))
+        return BLE_ATT_ERR_UNLIKELY;
+
+    memcpy(server, time_server_frame + 1, server_size);
+    status.store(APPLYING);
+    if (xQueueSend(time_server_requests, server, 0) != pdTRUE) {
+        status.store(READY);
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    return 0;
+}
+
 int provisioning_register_gatt(void) {
     static const ble_gatt_chr_def characteristics[] = {
         {
@@ -206,6 +264,13 @@ int provisioning_register_gatt(void) {
             .min_key_size = 16,
         },
         {.uuid = &status_uuid.u, .access_cb = access_status, .flags = BLE_GATT_CHR_F_READ},
+        {
+            .uuid = &time_server_uuid.u,
+            .access_cb = access_time_server,
+            .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_READ_AUTHEN |
+                    BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN,
+            .min_key_size = 16,
+        },
         { .uuid = nullptr }
     };
     static const ble_gatt_svc_def services[] = {
@@ -239,6 +304,21 @@ static esp_err_t save_profile(const wifi_profile_t &profile) {
 }
 
 esp_err_t provisioning_wait_for_request(uint32_t timeout_ms) {
+    char time_server[time_server_capacity];
+    if (xQueueReceive(time_server_requests, time_server, 0) == pdTRUE) {
+        const auto result = clab::plugins::network_time_save_server(time_server);
+        if (result != ESP_OK) {
+            ESP_LOGE(TAG, "Cannot save SNTP fallback: %s", esp_err_to_name(result));
+            status.store(STORAGE_FAILED);
+        } else {
+            ESP_LOGI(TAG, "SNTP fallback saved. Restarting after reporting success over BLE");
+            status.store(SAVED);
+            vTaskDelay(pdMS_TO_TICKS(3500));
+            esp_restart();
+        }
+        return ESP_OK;
+    }
+
     wifi_profile_t candidate;
     if (xQueueReceive(requests, &candidate, pdMS_TO_TICKS(timeout_ms)) != pdTRUE)
         return ESP_OK;
