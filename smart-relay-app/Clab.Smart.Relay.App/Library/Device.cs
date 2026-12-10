@@ -43,6 +43,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
     public event EventHandler OnPropertyChanged;
 
     private static readonly TimeSpan PropertyQueryTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan PropertyWriteTimeout = TimeSpan.FromSeconds(3);
     private static readonly Regex PropertyValueTopic = new(@"^/dev/(\w+)/prop/(\w+)/value$");
     private static readonly object QueryTimestampLock = new();
     private static uint _lastQueryTimestamp;
@@ -52,6 +53,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
     private readonly object _subscriptionLock = new();
     private readonly object _propertyQueryLock = new();
     private readonly Dictionary<string, PropertyQuery> _propertyQueries = new();
+    private readonly ConcurrentDictionary<string, PropertyWrite> _propertyWrites = new();
     private Task _selfRefreshSubscriptions;
     private long _lastTelemetryTimestamp;
 
@@ -62,6 +64,13 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         public uint Timestamp { get; } = timestamp;
         public int WaiterCount { get; set; }
         public bool HasStarted { get; set; }
+        public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class PropertyWrite(string value, CancellationToken cancellationToken)
+    {
+        public string Value { get; } = value;
+        public CancellationToken CancellationToken { get; } = cancellationToken;
         public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -96,6 +105,8 @@ public class Device(string deviceUID, MQTTClient mqttClient)
 
         var alias = match.Groups[2].Value;
         var tag = DevicePropertyUtils.FromAlias(alias);
+        var value = Encoding.UTF8.GetString(payload);
+        _propertyWrites.TryGetValue(alias, out var write);
         PropertyQuery query;
         lock (_propertyQueryLock)
         {
@@ -104,9 +115,14 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         }
         lock (_stateLock)
         {
-            var property = Properties.GetOrAdd(tag, _ => new DeviceSettableProperty(this, _mqttClient) { Tag = tag });
-            property.Value = Encoding.UTF8.GetString(payload);
+            var property = Properties.GetOrAdd(tag, _ => new DeviceSettableProperty(this) { Tag = tag });
+            property.Value = value;
             property.LastUpdate = DateTime.UtcNow;
+            if (write != null && !write.CancellationToken.IsCancellationRequested && write.Value == value)
+            {
+                property.ConfirmDesired(value, property.LastUpdate);
+                write.Completion.TrySetResult(true);
+            }
         }
 
         if (query != null)
@@ -173,6 +189,23 @@ public class Device(string deviceUID, MQTTClient mqttClient)
             return new DeviceChannels(
                     CurrentInputCount, VoltageInputCount, PulseInputCount, TemperatureInputCount, DigitalInputCount,
                     RelayOutputCount, LatchOutputCount);
+        }
+    }
+
+    internal bool CanEditTimingProperty(DeviceTags tag)
+    {
+        lock (_stateLock)
+        {
+            if (LastTelemetryTimestamp == 0)
+                return false;
+
+            if (tag.IsPulseFilter())
+                return tag - DeviceTags.PULSE_FILTER1 < PulseInputCount;
+
+            return (tag >= DeviceTags.RELAY_DELAYS1 && tag <= DeviceTags.RELAY_DELAYS32 &&
+                    tag - DeviceTags.RELAY_DELAYS1 < RelayOutputCount) ||
+                    (tag >= DeviceTags.LATCH_DELAYS1 && tag <= DeviceTags.LATCH_DELAYS32 &&
+                    tag - DeviceTags.LATCH_DELAYS1 < LatchOutputCount);
         }
     }
 
@@ -266,7 +299,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
                 var propToUpsert = Properties.GetValueOrDefault(tag);
                 if (propToUpsert == null)
                 {
-                    propToUpsert = new DeviceSettableProperty(this, _mqttClient);
+                    propToUpsert = new DeviceSettableProperty(this);
                     propToUpsert.Tag = tag;
                     Properties[tag] = propToUpsert;
                 }
@@ -307,7 +340,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
                 var propToUpsert = Properties.GetValueOrDefault(tag);
                 if (propToUpsert == null)
                 {
-                    propToUpsert = new DeviceSettableProperty(this, _mqttClient);
+                    propToUpsert = new DeviceSettableProperty(this);
                     propToUpsert.Tag = tag;
                     Properties[tag] = propToUpsert;
                 }
@@ -429,7 +462,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
                 var propToUpsert = Properties.GetValueOrDefault(tag);
                 if (propToUpsert == null)
                 {
-                    propToUpsert = new DeviceSettableProperty(this, _mqttClient);
+                    propToUpsert = new DeviceSettableProperty(this);
                     propToUpsert.Tag = tag;
                     Properties[tag] = propToUpsert;
                 }
@@ -472,7 +505,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
             var propToUpsert = Properties.GetValueOrDefault(tag);
             if (propToUpsert == null)
             {
-                propToUpsert = new DeviceSettableProperty(this, _mqttClient);
+                propToUpsert = new DeviceSettableProperty(this);
                 propToUpsert.Tag = tag;
                 Properties[tag] = propToUpsert;
             }
@@ -598,6 +631,42 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         }
     }
     
+    internal async Task<bool> TrySetPropertyAsync(DeviceTags tag, string desired, CancellationToken cancellationToken)
+    {
+        if (_mqttClient.IsClosed || cancellationToken.IsCancellationRequested || string.IsNullOrEmpty(desired))
+            return false;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _mqttClient.SessionClosedToken);
+        timeout.CancelAfter(PropertyWriteTimeout);
+        var alias = tag.ToAlias();
+        var write = new PropertyWrite(desired, timeout.Token);
+
+        try
+        {
+            await EnableSelfRefresh().WaitAsync(timeout.Token);
+            timeout.Token.ThrowIfCancellationRequested();
+            if (!_propertyWrites.TryAdd(alias, write))
+                return false;
+
+            var topic = string.Format(PropDesiredTopicFormat, DeviceUID, alias);
+            return await _mqttClient.TryPublishAsync(topic, desired, timeout.Token) &&
+                    await write.Completion.Task.WaitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception exception)
+        {
+            Debug.WriteLine($"Property write failed with {exception.GetType().Name}.");
+            return false;
+        }
+        finally
+        {
+            _propertyWrites.TryRemove(new KeyValuePair<string, PropertyWrite>(alias, write));
+        }
+    }
+
     public async Task<bool> AcknowledgedCommandAsync(string command, ArraySegment<byte> payload, CancellationToken cancellationToken = default)
     {
         if (command == null || _mqttClient.IsClosed || cancellationToken.IsCancellationRequested)
@@ -674,30 +743,22 @@ public class DeviceProperty(Device device)
     }
 }
 
-public class DeviceSettableProperty(Device device, MQTTClient mqttClient) : DeviceProperty(device)
+public class DeviceSettableProperty(Device device) : DeviceProperty(device)
 {
     public string       Desired     { get; private set; }
-    public DateTime     LastSync    { get; set; }
-
-    private  MQTTClient _mqttClient = mqttClient;
+    public DateTime     LastSync    { get; private set; }
 
     /// <summary>
-    /// Tries to set desired property by publishing the desired value over mqtt
+    /// Publishes a desired value and waits for the device to confirm it.
     /// </summary>
-    /// <param name="desired">A string rapresenting desired value</param>
-    /// <returns></returns>
-    public async Task TrySetAsync(string desired)
+    public Task<bool> TrySetAsync(string desired, CancellationToken cancellationToken = default)
     {
-        var topic = string.Format(Device.PropDesiredTopicFormat, _device.DeviceUID, Tag.ToAlias());
-        
-        await _mqttClient.EnqueueMessageAsync(topic, Encoding.UTF8.GetBytes(desired));
-
-        lock (this)
-        {
-            Desired = desired;
-            LastSync = DateTime.UtcNow;
-        }
-
+        return _device.TrySetPropertyAsync(Tag, desired, cancellationToken);
     }
 
+    internal void ConfirmDesired(string value, DateTime confirmedAt)
+    {
+        Desired = value;
+        LastSync = confirmedAt;
+    }
 }

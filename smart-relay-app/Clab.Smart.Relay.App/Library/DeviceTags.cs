@@ -824,6 +824,17 @@ public static class DevicePropertyUtils
         };
     }
 
+    internal static bool IsPulseFilter(this DeviceTags tag)
+    {
+        return tag >= DeviceTags.PULSE_FILTER1 && tag <= DeviceTags.PULSE_FILTER32;
+    }
+
+    internal static bool IsOutputDelay(this DeviceTags tag)
+    {
+        return (tag >= DeviceTags.RELAY_DELAYS1 && tag <= DeviceTags.RELAY_DELAYS32) ||
+                (tag >= DeviceTags.LATCH_DELAYS1 && tag <= DeviceTags.LATCH_DELAYS32);
+    }
+
     public static bool IsSettableProperty(this DeviceTags tag)
     {
         return tag switch

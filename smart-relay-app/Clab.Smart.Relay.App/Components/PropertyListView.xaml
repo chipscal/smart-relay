@@ -14,23 +14,11 @@
 
 
     <VerticalStackLayout >
-        <Grid ColumnDefinitions="*,0.3*">
-            <Label Grid.Column="0"
-                    Text="Properties:"
+        <Label Text="Properties"
                     FontSize="20"
                     HorizontalOptions="Start"
                     VerticalOptions="Center"
                     Margin="15,0"/>
-
-            <!-- <ImageButton Grid.Column="1"
-                        HorizontalOptions="End"
-                        Source="plus_button_primary.png"
-                        Margin="0"
-                        HeightRequest="10"
-                        CornerRadius="20"
-                        Clicked="AddPropClicked">
-            </ImageButton> -->
-        </Grid>
         <CollectionView 
                 x:Name ="DevicePropertiesListInstance"
                 ItemsSource="{Binding DeviceProperties}"
@@ -106,6 +94,7 @@
 
                             <ImageButton Grid.Column="2"
                                     Source="{mi:Material Icon=Edit}"   
+                                    IsVisible="{Binding CanEdit}"
                                     HorizontalOptions="End"
                                     HeightRequest="40" WidthRequest="40" CornerRadius="20"
                                     Command="{Binding Path=BindingContext.EditPropertyCommand, Source={Reference DevicePropertiesListInstance}}"

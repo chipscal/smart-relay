@@ -33,10 +33,13 @@ public class DevicePropertyToHumanConverter : IMultiValueConverter
     {
         if (values != null && values.Length == 2)
         {
-            if (values[0] is DeviceTags tag && values[1] is string value)
+            if (values[0] is DeviceTags tag)
             {
+                var humanValues = HumanInteractions.ConvertPropertyToHuman(tag, values[1] as string);
+                if (humanValues == null)
+                    return new[] { "Not reported" };
+
                 var humanPrefixes = HumanInteractions.ConvertTagToHumanPrefix(tag);
-                var humanValues = HumanInteractions.ConvertPropertyToHuman(tag, value);
                 var humanUnitMeasures = HumanInteractions.ConvertTagToHumanUnitMeasure(tag);
 
 

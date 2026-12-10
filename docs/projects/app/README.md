@@ -7,7 +7,7 @@
 1. **Home** opens **Scan**. The Home page also has a manual connection control whose handler is empty.
 2. **Scan** discovers brokers over IPv4 UDP. Select a broker and connect to open **Devices**.
 3. **Devices** lists UIDs observed by `AppState` in incoming MQTT topics. A device can appear on the list after its first message arrives.
-4. **Device** shows the selected UID, model, input and output status, properties, and rules. The page builds a narrow or wide layout and requests properties as it loads. It includes a programs view and editor. The property edit action and the rule and program save handlers are unfinished.
+4. **Device** shows the selected UID, model, input and output status, properties, and rules. The page builds a narrow or wide layout and requests properties as it loads. The timing property editor supports relay and latch delays and pulse filters. It closes after the device confirms the value. The page also includes rule and program editors whose save handlers are unfinished.
 
 ## Source map
 

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -167,6 +168,19 @@ public class HumanInteractions
     /// <returns>human readable string according to tag and value</returns>
     public static IEnumerable<string> ConvertPropertyToHuman(DeviceTags tag, string value, bool prefix = false, bool unitMeasure = true)
     {
+        if (tag.IsPulseFilter() || tag.IsOutputDelay())
+        {
+            Span<byte> bytes = stackalloc byte[sizeof(ushort)];
+            if (string.IsNullOrWhiteSpace(value) || !Convert.TryFromBase64String(value, bytes, out var length) ||
+                    length != bytes.Length)
+                return null;
+
+            if (tag.IsPulseFilter())
+                return [BinaryPrimitives.ReadUInt16LittleEndian(bytes).ToString()];
+
+            return [bytes[0].ToString(), bytes[1].ToString()];
+        }
+
         if (!string.IsNullOrWhiteSpace(value))
         {
             if (tag >= DeviceTags.A_VOLTAGE_INPUT1 && tag <= DeviceTags.A_VOLTAGE_INPUT32)
@@ -208,42 +222,6 @@ public class HumanInteractions
             {
                 var decodedBuffer = Convert.FromBase64String(value);
 
-                if (tag >= DeviceTags.PULSE_FILTER1 && tag <= DeviceTags.PULSE_FILTER32)
-                {
-                    if (decodedBuffer.Length == sizeof(UInt16))
-                    {
-
-                        if (!BitConverter.IsLittleEndian)
-                            Array.Reverse(decodedBuffer, 0, sizeof(UInt16));
-
-                        var millis = BitConverter.ToUInt16(decodedBuffer, 0);
-
-                        return [$"{millis}"];
-                    }
-                }
-
-                if (tag >= DeviceTags.RELAY_DELAYS1 && tag <= DeviceTags.RELAY_DELAYS32)
-                {
-                    if (decodedBuffer.Length == sizeof(UInt16))
-                    {
-                        int start = decodedBuffer[0];
-                        int stop = decodedBuffer[1];
-
-                        return [$"{start}", $"{stop}"];
-                    }
-                }
-
-                if (tag >= DeviceTags.LATCH_DELAYS1 && tag <= DeviceTags.LATCH_DELAYS32)
-                {
-                    if (decodedBuffer.Length == sizeof(UInt16))
-                    {
-                        int start = decodedBuffer[0];
-                        int stop = decodedBuffer[1];
-
-                        return [$"{start}", $"{stop}"];
-                    }
-                }
-
                 if (tag == DeviceTags.OVERRIDE)
                 {
                     var status = new DevicePortStatus();
@@ -266,66 +244,17 @@ public class HumanInteractions
 
     public static string ConvertPropertyFromHuman(DeviceTags tag, IEnumerable<string> values)
     {
-        if (tag >= DeviceTags.PULSE_FILTER1 && tag <= DeviceTags.PULSE_FILTER32)
+        var fields = values?.ToArray();
+        if (tag.IsPulseFilter() && fields?.Length == 1 && ushort.TryParse(fields[0], out var pulseFilter))
         {
-            if (values != null && values.Count() == 1)
-            {
-                if (UInt16.TryParse(values.First(), out UInt16 uValue))
-                {
-                    var encodedBuffer = BitConverter.GetBytes(uValue);
-
-                    if (!BitConverter.IsLittleEndian)
-                        Array.Reverse(encodedBuffer, 0, sizeof(UInt16));
-
-                    return Convert.ToBase64String(encodedBuffer);
-                }
-            }
+            Span<byte> bytes = stackalloc byte[sizeof(ushort)];
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes, pulseFilter);
+            return Convert.ToBase64String(bytes);
         }
 
-        if (tag >= DeviceTags.RELAY_DELAYS1 && tag <= DeviceTags.RELAY_DELAYS32)
-        {
-            if (values != null && values.Count() == 2)
-            {
-                var encodedBuffer = new byte[2 * sizeof(byte)];
-
-                if (byte.TryParse(values.First(), out byte uStart) && byte.TryParse(values.Last(), out byte uStop))
-                {
-                    encodedBuffer[0] = uStart;
-                    encodedBuffer[1] = uStop;
-
-                    return Convert.ToBase64String(encodedBuffer);
-                }
-            }
-        }
-
-        if (tag >= DeviceTags.LATCH_DELAYS1 && tag <= DeviceTags.LATCH_DELAYS32)
-        {
-            if (values != null && values.Count() == 2)
-            {
-                var encodedBuffer = new byte[2 * sizeof(byte)];
-
-                if (byte.TryParse(values.First(), out byte uStart) && byte.TryParse(values.Last(), out byte uStop))
-                {
-                    encodedBuffer[0] = uStart;
-                    encodedBuffer[1] = uStop;
-
-                    return Convert.ToBase64String(encodedBuffer);
-                }
-            }
-        }
-
-        if (tag == DeviceTags.OVERRIDE)
-        {
-            // var status = new DevicePortStatus();
-            // status.ParseFrom(decodedBuffer);
-
-            // var allActives = status.ActiveLatch.Concat(status.ActiveRelay);
-            
-            // if (allActives.Any())
-            //     return allActives.Select(t => ConvertTagToHuman(t));
-            // else
-            //     return ["none"];
-        }
+        if (tag.IsOutputDelay() && fields?.Length == 2 &&
+                byte.TryParse(fields[0], out var start) && byte.TryParse(fields[1], out var stop))
+            return Convert.ToBase64String(new[] { start, stop });
 
         return null;
     }
