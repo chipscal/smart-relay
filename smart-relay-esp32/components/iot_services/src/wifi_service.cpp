@@ -207,12 +207,10 @@ namespace clab::iot_services {
         /* xEventGroupWaitBits() returns the bits before the call returned, hence we can test which event actually
         * happened. */
         if (bits & IOT_WIFI_CONNECTED_BIT) {
-            ESP_LOGI(TAG, "connected to ap SSID:%s password:%s",
-                    CONFIG_IOT_WIFI_SSID, CONFIG_IOT_WIFI_PASSWORD);
+            ESP_LOGI(TAG, "Connected to Wi-Fi");
             return ESP_OK;
         } else if (bits & IOT_WIFI_FAIL_BIT) {
-            ESP_LOGI(TAG, "Failed to connect to SSID:%s, password:%s",
-                    CONFIG_IOT_WIFI_SSID, CONFIG_IOT_WIFI_PASSWORD);
+            ESP_LOGW(TAG, "Failed to connect to Wi-Fi");
         } else {
             ESP_LOGE(TAG, "UNEXPECTED EVENT");
         }
