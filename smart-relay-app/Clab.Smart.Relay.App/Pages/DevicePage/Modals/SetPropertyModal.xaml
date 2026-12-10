@@ -3,21 +3,22 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:app="clr-namespace:Clab.Smart.Relay.App"
              x:Class="Clab.Smart.Relay.App.SetPropertyModal">
-    <ScrollView>
-        <Grid ColumnDefinitions="*,2*,*" Padding="20">
-            <VerticalStackLayout Spacing="10"
+    <ScrollView x:Name="EditorViewport">
+        <Grid ColumnDefinitions="*,2*,*" RowDefinitions="*,Auto,*" Padding="20"
+              MinimumHeightRequest="{Binding Source={Reference EditorViewport}, Path=Height}">
+            <VerticalStackLayout Grid.Row="1" Spacing="12" MaximumWidthRequest="640"
                                  Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}"
                                  Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}">
                 <app:DeviceHeaderView Title="{Binding DeviceUID}" Model="{Binding ModelName}" />
                 <Label Text="{Binding PropertyName}" Style="{StaticResource Headline}"
                        SemanticProperties.HeadingLevel="Level2" />
 
-                <Label x:Name="PrimaryLabel" />
+                <Label x:Name="PrimaryLabel" FontSize="18" />
                 <Entry x:Name="PrimaryEntry" Keyboard="Numeric"
                        SemanticProperties.Description="{Binding Source={Reference PrimaryLabel}, Path=Text}" />
 
-                <VerticalStackLayout x:Name="StopDelayFields" Spacing="10">
-                    <Label Text="Stop delay (s)" />
+                <VerticalStackLayout x:Name="StopDelayFields" Spacing="12">
+                    <Label Text="Stop delay (s)" FontSize="18" />
                     <Entry x:Name="StopDelayEntry" Keyboard="Numeric"
                            SemanticProperties.Description="Stop delay in seconds" />
                 </VerticalStackLayout>
