@@ -56,8 +56,42 @@ public class Device(string deviceUID, MQTTClient mqttClient)
     private readonly ConcurrentDictionary<string, PropertyWrite> _propertyWrites = new();
     private Task _selfRefreshSubscriptions;
     private long _lastTelemetryTimestamp;
+    private DateTimeOffset? _lastSeen;
+    private DevicePropertySnapshot[] _restoredTelemetry;
 
     internal long LastTelemetryTimestamp => Volatile.Read(ref _lastTelemetryTimestamp);
+    internal DateTimeOffset? LastSeen
+    {
+        get
+        {
+            lock (_stateLock)
+                return _lastSeen;
+        }
+    }
+
+    internal void RestoreObservation(ObservedDevice record)
+    {
+        ModelName = record.ModelName;
+        HardwareRev = record.HardwareRev;
+        SoftwareRev = record.SoftwareRev;
+        RelayOutputCount = record.RelayOutputCount;
+        LatchOutputCount = record.LatchOutputCount;
+        _lastSeen = record.LastSeen;
+        _restoredTelemetry = record.Telemetry.Where(property => property != null).ToArray();
+    }
+
+    internal ObservedDevice CaptureObservation()
+    {
+        lock (_stateLock)
+        {
+            if (LastTelemetryTimestamp == 0 || !_lastSeen.HasValue)
+                return null;
+
+            return new ObservedDevice(DeviceUID, ModelName, HardwareRev, SoftwareRev,
+                    RelayOutputCount, LatchOutputCount, _lastSeen.Value,
+                    Telemetry.Values.Select(property => new DevicePropertySnapshot(property.Tag, property.Value)).ToArray());
+        }
+    }
 
     private sealed class PropertyQuery(uint timestamp)
     {
@@ -132,11 +166,14 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         return Task.CompletedTask;
     }
 
-    private async Task RefreshFromTelemetryHandle(string topic, ArraySegment<byte> payload)
+    private Task RefreshFromTelemetryHandle(string topic, ArraySegment<byte> payload)
     {
+        var previousTimestamp = LastTelemetryTimestamp;
         RefreshFromTelemetry(payload);
+        if (LastTelemetryTimestamp != previousTimestamp)
+            OnTelemetryUpdate?.Invoke(this, EventArgs.Empty);
 
-        OnTelemetryUpdate?.Invoke(this, EventArgs.Empty);
+        return Task.CompletedTask;
     }
 
     private Task OnCommandResponseAsync(string topic, ArraySegment<byte> payload)
@@ -174,7 +211,7 @@ public class Device(string deviceUID, MQTTClient mqttClient)
         lock (_stateLock)
         {
             return new DeviceSnapshot(ModelName, HardwareRev, SoftwareRev, RelayOutputCount, LatchOutputCount,
-                    Telemetry.Values.Select(property => new DevicePropertySnapshot(property.Tag, property.Value)).ToArray(),
+                    _restoredTelemetry ?? Telemetry.Values.Select(property => new DevicePropertySnapshot(property.Tag, property.Value)).ToArray(),
                     Properties.Values.Select(property => new DevicePropertySnapshot(property.Tag, property.Value)).ToArray());
         }
     }
@@ -511,6 +548,8 @@ public class Device(string deviceUID, MQTTClient mqttClient)
             }
         }
 
+        _restoredTelemetry = null;
+        _lastSeen = DateTimeOffset.UtcNow;
         Volatile.Write(ref _lastTelemetryTimestamp, Stopwatch.GetTimestamp());
     }
 

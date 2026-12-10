@@ -1,10 +1,8 @@
 #include <stdio.h>
-#include <string.h>
 
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_err.h"
-#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -16,20 +14,63 @@
 #include "plugin/control.h"
 
 
-#include "esp_log.h"
 #include "ble/gap.h"
-#include "nvs_flash.h"
 #include "ble/gatt_svr.h"
 #include "esp_ota_ops.h"
+#include "ble/provisioning.h"
+#include "host/ble_sm.h"
+#include "host/ble_store.h"
+#include "iot_services/wifi_service.h"
+
+#if !CONFIG_BT_NIMBLE_SM_SC || CONFIG_BT_NIMBLE_SM_LEGACY || CONFIG_BT_NIMBLE_SM_SC_DEBUG_KEYS || !CONFIG_BT_NIMBLE_NVS_PERSIST
+#error "Wi-Fi setup requires NimBLE Secure Connections and persistent bonding, with legacy pairing and debug keys disabled"
+#endif
+
+extern "C" void ble_store_config_init(void);
 
 
 const char *MAIN_APP_TAG    = "MAIN";
 const char *OTA_APP_TAG     = "MAIN_OTA";
 
-uint32_t     main_app_time_refresh = 0;
-int64_t      main_ble_disconnected_from_micros = 0;
-bool         main_ble_is_active = true;
+static void run_network(void *arg) {
+    ESP_LOGI(MAIN_APP_TAG, "Wi-Fi is ready. Starting MQTT and broker discovery");
+    bool is_local_broker = false;
+    #if CONFIG_MAIN_MQTT_BROKER_DIN_CONF_CHANNEL != UINT8_MAX
+    if (clab::iot_services::io_digital_input_status(CONFIG_MAIN_MQTT_BROKER_DIN_CONF_CHANNEL)) {
+        ESP_ERROR_CHECK(clab::plugins::comm_discovery_server_start());
+        ESP_ERROR_CHECK(clab::plugins::comm_mqtt_broker_start());
+        vTaskDelay(pdMS_TO_TICKS(10000));
+        is_local_broker = true;
+    }
+    #endif
+    char        broker_address[16] = "127.0.0.1";
+    uint32_t    broker_port = CONFIG_MAIN_MQTT_BROKER_LISTEN_PORT;
+    if (!is_local_broker) {
 
+        while (clab::plugins::comm_discovery_request_server_info(broker_address,
+                sizeof(broker_address), &broker_port) != ESP_OK) {
+            vTaskDelay(pdMS_TO_TICKS(30000));
+        }
+    }
+
+    clab::plugins::comm_mqtt_client_start(broker_address, broker_port);
+    vTaskDelay(pdMS_TO_TICKS(5000));
+
+    ESP_ERROR_CHECK(clab::plugins::control_plugin());
+
+
+    uint32_t refresh_counter = 0;
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(CONFIG_MAIN_LOOP_INTERVAL_MILLIS));
+
+        const auto result = clab::plugins::comm_pub_telemetry();
+        if (result != ESP_OK) {
+            ESP_LOGE(MAIN_APP_TAG, "Cannot publish periodic telemetry: %s", esp_err_to_name(result));
+        }
+        if (refresh_counter++ % CONFIG_MAIN_REFRESH_TIME_EVERY_LOOPS == 0)
+            clab::plugins::comm_refresh_rtc();
+    }
+}
 
 bool run_diagnostics() {
   // do some diagnostics
@@ -85,95 +126,53 @@ extern "C" void app_main(void)
 
     ESP_ERROR_CHECK(clab::iot_services::io_led_cmd(0, true));
     
-    //-------------------------------------- TODO: others plugin goes here:
     ESP_ERROR_CHECK(clab::plugins::comm_plugin());
+    ESP_ERROR_CHECK(provisioning_init());
 
-    //TODO: get UTC time from an NTP server
-    
-    bool is_local_broker = false;
-    #if CONFIG_MAIN_MQTT_BROKER_DIN_CONF_CHANNEL != UINT8_MAX
-    if (clab::iot_services::io_digital_input_status(CONFIG_MAIN_MQTT_BROKER_DIN_CONF_CHANNEL)) {
-            
-            ESP_ERROR_CHECK(clab::plugins::comm_discovery_server_start());
-            
-            ESP_ERROR_CHECK(clab::plugins::comm_mqtt_broker_start());
-            vTaskDelay(pdMS_TO_TICKS(10000));
-            is_local_broker = true;
-        }
-    #endif
-    
-    char        broker_address[16] = "127.0.0.1";
-    uint32_t    broker_port = CONFIG_MAIN_MQTT_BROKER_LISTEN_PORT;
-    if (!is_local_broker) {
-
-        while(clab::plugins::comm_discovery_request_server_info(broker_address, 
-                sizeof(broker_address), &broker_port) != ESP_OK) {
-            vTaskDelay(pdMS_TO_TICKS(30000));
-        }
-    }
-
-    clab::plugins::comm_mqtt_client_start(broker_address, broker_port);
-    vTaskDelay(pdMS_TO_TICKS(5000));
-
-    ESP_ERROR_CHECK(clab::plugins::control_plugin());
-
-    // ...
-    //--------------------------------------------------------------------
-
-    
-    // ----------------------------------------------- BLE Setup:
-
-    // initialize BLE controller and nimble stack
-    esp_nimble_hci_init(); 
+    // ESP-IDF 5.5 initializes the controller from nimble_port_init().
     ESP_ERROR_CHECK(nimble_port_init());
-
-    // register sync and reset callbacks
     ble_hs_cfg.sync_cb = gap_sync_cb;
     ble_hs_cfg.reset_cb = gap_reset_cb;
+    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
+    ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_ONLY;
+    ble_hs_cfg.sm_mitm = 1;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_store_config_init();
 
-    // initialize service table
     gatt_svr_init();
-
-    // set device name and start host task
-    //clab-xxx
-    strcpy(gap_device_name, clab::plugins::comm_get_device_uid());
-    ble_svc_gap_device_name_set(gap_device_name);
-
+    ESP_ERROR_CHECK(provisioning_register_gatt() == 0 ? ESP_OK : ESP_FAIL);
+    snprintf(gap_device_name, sizeof(gap_device_name), "%s", clab::plugins::comm_get_device_uid());
+    ESP_ERROR_CHECK(ble_svc_gap_device_name_set(gap_device_name) == 0 ? ESP_OK : ESP_FAIL);
     nimble_port_freertos_init(gap_host_task);
-    main_ble_is_active = true;
-    main_ble_disconnected_from_micros = esp_timer_get_time();
-    
+
     vTaskDelay(pdMS_TO_TICKS(CONFIG_STARTUP_LED_TIME_ON_MILLIS));
     ESP_ERROR_CHECK(clab::iot_services::io_led_cmd(0, false));
 
-    while (true) {
-        vTaskDelay(pdMS_TO_TICKS(CONFIG_MAIN_LOOP_INTERVAL_MILLIS));
-
-        esp_err_t result = clab::plugins::comm_pub_telemetry();
-        if (result != ESP_OK) {
-            ESP_LOGE(MAIN_APP_TAG, "Cannot publish periodic telemetry: %s", esp_err_to_name(result));
-        }
-
-        if (main_app_time_refresh % CONFIG_MAIN_REFRESH_TIME_EVERY_LOOPS == 0) {
-            clab::plugins::comm_refresh_rtc();
-        }
-
-        if (main_ble_is_active) {
-            if (gap_is_connected)
-                main_ble_disconnected_from_micros = esp_timer_get_time();
-
-            #if CONFIG_MAIN_DISABLE_BLE_AFTER_MILLIS > 0
-                if (esp_timer_get_time() - main_ble_disconnected_from_micros > CONFIG_MAIN_DISABLE_BLE_AFTER_MILLIS * 1000LL) {
-                    nimble_port_deinit();
-                    esp_nimble_hci_deinit();
-                    main_ble_is_active = false;
-                    ESP_LOGW(MAIN_APP_TAG, "BLE has been turned off due to inactiviy!");
-                }
-            #endif
-        }
-
-        main_app_time_refresh++;
-        ESP_LOGI(MAIN_APP_TAG, "Everything is going smooth as hell!");
+    if (provisioning_has_settings()) {
+        ESP_LOGI(MAIN_APP_TAG, "Connecting with saved Wi-Fi settings. Wi-Fi setup remains available over BLE");
+    } else {
+        ESP_LOGI(MAIN_APP_TAG, "No Wi-Fi profile saved. Waiting for provisioning over BLE with Wi-Fi and MQTT off");
     }
-    
+
+    auto wifi_result = provisioning_start_saved_wifi();
+    bool network_started = false;
+    while (true) {
+        if (wifi_result != ESP_OK) {
+            wifi_result = provisioning_has_settings() ? provisioning_start_saved_wifi() :
+                    clab::iot_services::wifi_deinit();
+        }
+
+        if (provisioning_has_settings() && !network_started && wifi_result == ESP_OK &&
+                clab::iot_services::wifi_wait_for_ip(0)) {
+            network_started = xTaskCreate(run_network, "network", 8192, nullptr,
+                    tskIDLE_PRIORITY + 1, nullptr) == pdPASS;
+        }
+
+        const auto restore_result = provisioning_wait_for_request(1000);
+        if (restore_result != ESP_OK)
+            wifi_result = restore_result;
+    }
 }

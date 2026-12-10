@@ -149,11 +149,12 @@ namespace Clab.Smart.Relay.App
                     snapshot?.RelayOutputCount ?? 0, snapshot?.LatchOutputCount ?? 0);
 
             _deviceStatus.DeviceStatus = BuildPropertyRows(device?.DeviceUID, snapshot?.Telemetry ?? []);
+            _propertyList.IsVisible = _ruleList.IsVisible = _programList.IsVisible = _isConnected;
             var properties = snapshot?.Properties ?? [];
             _propertyList.DeviceProperties = BuildPropertyRows(device?.DeviceUID,
-                    properties.Where(property => !property.Tag.IsControlProperty() &&
+                    properties.Where(property => _isConnected && !property.Tag.IsControlProperty() &&
                             (!(property.Tag.IsPulseFilter() || property.Tag.IsOutputDelay()) || device.CanEditTimingProperty(property.Tag))));
-            _ruleList.DeviceRules = new ObservableCollection<DeviceRuleInfo>(BuildRuleRows(properties));
+            _ruleList.DeviceRules = new ObservableCollection<DeviceRuleInfo>(_isConnected ? BuildRuleRows(properties) : []);
             UpdateRefreshStatus();
         }
 
@@ -201,6 +202,8 @@ namespace Clab.Smart.Relay.App
             {
                 (null, null, _, _) => "Select a device from Devices.",
                 (null, _, _, _)    => "Device unavailable.",
+                (_, _, false, _) when _device.LastSeen is { } lastSeen => $"Last known status from {lastSeen.LocalDateTime:g}",
+                (_, _, false, _) when _appState.CanViewDevice(_device) => "Waiting for telemetry.",
                 (_, _, false, _)   => "Waiting for broker connection.",
                 (_, _, _, true)    => "Loading device properties…",
                 _                  => string.Empty
@@ -296,6 +299,7 @@ namespace Clab.Smart.Relay.App
             var device = _device;
             var tag = property.DeviceProperty.Tag;
             if (_isEditingProperty || !_isVisible || device == null || device != FindCurrentDevice() ||
+                    !_appState.CanOpenDevice(device) ||
                     device.DeviceUID != property.DeviceUID || (tag != DeviceTags.OVERRIDE && !device.CanEditTimingProperty(tag)))
                 return;
 

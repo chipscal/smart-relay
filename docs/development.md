@@ -17,9 +17,9 @@ idf.py menuconfig
 
 | Area | Verify in `menuconfig` |
 | --- | --- |
-| **IoT Service** | Select **Smart Relay WiFi R1** and set the Wi-Fi SSID and password for the local network. The firmware uses Wi-Fi station mode. Network settings belong in the local `sdkconfig`. |
+| **IoT Service** | Select **Smart Relay WiFi R1**. Enter the network name and password on the app's **Wi-Fi setup** page after flashing. |
 | **Main Service** | Confirm the broker listen port, discovery port, and digital input used by the DIP switch. Kconfig defaults are TCP `1883` and UDP `46789`. The app uses that UDP port directly. |
-| **Bluetooth** | Enable the NimBLE host used by the firmware. |
+| **Bluetooth** | Enable NimBLE, Secure Connections and persistent bonding. Disable legacy pairing and Secure Connections debug keys. Fresh configurations use [sdkconfig.defaults](../smart-relay-esp32/sdkconfig.defaults). Verify these options in existing configurations before building. |
 | **Partition Table** | Verify whether the build uses the repository's custom `partitions.csv` and confirm that the selected flash size fits the intended layout. The custom layout contains a factory application and two OTA slots. |
 
 The menu is backed by [main/Kconfig](../smart-relay-esp32/main/Kconfig) and [components/iot_services/Kconfig](../smart-relay-esp32/components/iot_services/Kconfig). The [board profile](projects/firmware/README.md#board-profiles) identifies the selected pinout.
@@ -57,10 +57,17 @@ For a migration smoke check, launch the app on both platforms, confirm the Shell
 
 | Check | Expected observation |
 | --- | --- |
+| Boot a board without a saved Wi-Fi profile | **Wi-Fi setup** finds its BLE advertisement. Wi-Fi station mode, UDP discovery and MQTT stay inactive. |
+| Provision the board from **Wi-Fi setup** using a test network | Bluetooth authenticates with the initial PIN. The app confirms that the settings were saved, then the board restarts and joins the network. Test separately on Windows and Android. Android may show the system pairing prompt. |
+| Scan again after the first setup | The same UID appears and the app can show the device PIN it saved. A second client needs that PIN. Test that the initial PIN and the initial bond no longer grant Wi-Fi or OTA writes. |
+| Submit an unavailable network or incorrect password | The board reports connection failure and keeps the previous profile. A board without a saved profile returns to BLE-only mode. Repeat after reboot. |
+| Submit a different working network while the board is online | The board confirms the save, restarts and uses the new network. The same saved Bluetooth PIN continues to work. |
 | Boot the main device with its DIP switch in broker mode | Serial logs show Wi-Fi startup, the discovery responder, and the embedded broker. |
 | Scan from the app on the same network | The main device appears with an advertised address and port. |
 | Select the broker and open **Devices** | The device list receives the main device UID after the app sees its MQTT traffic. By default periodic telemetry uses a 60-second interval. |
 | Open the device and inspect its status | The app has an incoming telemetry sample to display. Compare the reported inputs, output state, and revisions with the bench device. |
+| Restart the app and reconnect to the same broker | Previously observed devices and their last known telemetry appear immediately. Device controls become available after a fresh frame, and the device becomes **Active**. |
+| Connect to a different broker, then return to the original broker | Each broker displays its own device history. If the original broker's IP changes, its advertised UID still identifies its history. |
 | Boot a second ESP32 in client mode | The client logs the main device's advertised broker address and port, then connects. Its UID appears in the app after it publishes telemetry. |
 | Boot the client with the main device offline, then bring the main device online | The client retries discovery and connects once it receives a valid reply. |
 
@@ -74,7 +81,7 @@ If the app sees the broker but lists no devices, check the device's MQTT connect
 
 [`smart-relay-esp32/test/`](../smart-relay-esp32/test/) is a separate ESP-IDF Unity test application. Its interactive menu runs tests from [`components/iot_services/test/`](../smart-relay-esp32/components/iot_services/test/), covering ADC, RTC, I/O, storage, Wi-Fi, and the firmware communication API. Some tests exercise real hardware or Wi-Fi. Select only the cases for your bench setup.
 
-From the repository root, configure the test project independently and select the `iot_services` component. Open the test project's `menuconfig` to set the board and any required network parameters.
+From the repository root, configure the test project independently and select the `iot_services` component. Open the test project's `menuconfig` to set the board. The Wi-Fi component test checks that the station rejects an empty SSID and can start and stop. Use the BLE bench checks for real network association.
 
 ```powershell
 Set-Location .\smart-relay-esp32\test

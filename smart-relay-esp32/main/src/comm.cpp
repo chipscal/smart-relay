@@ -5,7 +5,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mbedtls/base64.h"
-#include "esp_wifi.h"
+#include "esp_mac.h"
 
 #include "string.h"
 #include <string>
@@ -60,14 +60,8 @@ namespace clab::plugins {
 
     esp_err_t comm_plugin() {
 
-        esp_err_t result = clab::iot_services::wifi_init();
-        if (result != ESP_OK) {
-            ESP_LOGE(TAG, "Unable to init wifi_service!");
-            return result;
-        }
-
         uint8_t mac[6];
-        result = esp_wifi_get_mac(wifi_interface_t::WIFI_IF_STA, mac);
+        esp_err_t result = esp_read_mac(mac, ESP_MAC_WIFI_STA);
         if (result != ESP_OK) {
             ESP_LOGE(TAG, "Unable to get wifi mac!");
             return result;

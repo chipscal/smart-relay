@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -9,15 +10,15 @@
 
 namespace clab::iot_services { 
 
-    /// @brief Init wifi service.
-    /// @return ESP_OK on success.
-    /// @note this function is NOT thread safe and must me called only one time during initialization!
-    esp_err_t   wifi_init();
+    /// @brief Start the station with the supplied credentials in RAM.
+    /// @note Call from the task that owns Wi-Fi configuration. Use wifi_wait_for_ip to await DHCP.
+    esp_err_t   wifi_init(const uint8_t *ssid, size_t ssid_size, const uint8_t *password, size_t password_size);
 
-     /// @brief Deinitialize wifi service.
-    /// @return ESP_OK on success.
-    /// @note this function is NOT thread safe and must me called only one time during initialization!
+    /// @brief Stop the station. Call from the task that owns Wi-Fi configuration.
     esp_err_t   wifi_deinit();
+
+    /// @brief Wait up to timeout_ms for a station IPv4 address. Zero reads the current state.
+    bool        wifi_wait_for_ip(uint32_t timeout_ms);
 
     /// @brief Get wifi ip.
     /// @param[out] address where to store address.

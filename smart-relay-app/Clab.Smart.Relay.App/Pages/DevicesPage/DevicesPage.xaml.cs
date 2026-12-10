@@ -121,6 +121,7 @@ namespace Clab.Smart.Relay.App
                 var status = (connected, hasCurrentTelemetry, active) switch
                 {
                     (false, _, _)  => "Waiting for connection",
+                    (_, false, _) when device.LastSeen is { } lastSeen => $"Last seen {lastSeen.LocalDateTime:g}",
                     (_, false, _)  => "Waiting for telemetry",
                     (_, _, false)  => "No recent telemetry",
                     _              => "Active"
@@ -148,12 +149,14 @@ namespace Clab.Smart.Relay.App
         private bool CanOpenSelection(DeviceInfo row)
         {
             return _isVisible && !_isOpening && !_isDisconnecting && row != null &&
-                    Items.Contains(row) && _appState.CanOpenDevice(row.Device);
+                    Items.Contains(row) && _appState.CanViewDevice(row.Device);
         }
 
         private void UpdateSelection()
         {
-            ConnectBtn.IsEnabled = CanOpenSelection(DeviceCollectionView.SelectedItem as DeviceInfo);
+            var row = DeviceCollectionView.SelectedItem as DeviceInfo;
+            ConnectBtn.IsEnabled = CanOpenSelection(row);
+            ConnectBtn.Text = row != null && !_appState.CanOpenDevice(row.Device) ? "View last known state" : "Connect";
             ChangeBrokerBtn.IsEnabled = !_isOpening && !_isDisconnecting;
         }
 
