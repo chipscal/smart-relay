@@ -59,10 +59,12 @@ An accepted write applies the decoded value, stores the original MQTT payload in
 | Alias | Contents after Base64 decoding |
 | --- | --- |
 | `rd{index}` and `ld{index}` | Two bytes for relay or latch timing, with start delay followed by stop delay in seconds. |
-| `over` | Two little-endian `uint32` override masks, latch first and relay second. |
+| `over` | Two little-endian `uint32` override masks, latch first and relay second. A set bit requests that its output turn on. A cleared bit releases the manual request for that output. |
 | `pf{index}` | A little-endian `uint16` pulse filter delay in milliseconds. |
 | `rule{index}` | Combined rule text with semicolon-separated condition slots inside braces, followed by an output port such as `r0`. A condition has the form `<port>[<index>]<operator><value>,<target-uid>`. |
 
 The app publishes timing property edits on the current MQTT connection and waits up to three seconds for a `/value` with the same device UID, alias, and value. The editor stays open for retry if it times out. Each relay and latch delay accepts 0 to 255 seconds. Pulse filter delays accept 0 to 65535 milliseconds.
+
+The override editor reads the applied masks before enabling changes and waits for a matching `/value` when saving. It displays the masks separately from the reported output state in telemetry. An output can stay on after the override is released if a rule or program still requests it.
 
 The firmware loads `prog{index}` records from NVS and evaluates them in the control loop. The current `/desired` handler has no `prog` write branch. See [the property handler](../smart-relay-esp32/main/src/control.cpp), [the control service](../smart-relay-esp32/components/iot_services/src/ctrl_service.cpp), and [firmware formats](../smart-relay-esp32/components/iot_services/include/iot_services/comm_api.h).

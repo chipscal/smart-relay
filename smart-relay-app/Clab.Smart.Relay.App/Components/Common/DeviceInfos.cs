@@ -19,8 +19,8 @@ public class DevicePropertyInfo
     public string                 DeviceUID       { get; set; }
     public DevicePropertySnapshot DeviceProperty { get; set; }
 
-    public bool CanEdit => DeviceProperty != null &&
-            (DeviceProperty.Tag.IsPulseFilter() || DeviceProperty.Tag.IsOutputDelay());
+    public bool CanEdit => DeviceProperty != null && (DeviceProperty.Tag == DeviceTags.OVERRIDE ||
+            DeviceProperty.Tag.IsPulseFilter() || DeviceProperty.Tag.IsOutputDelay());
 }
 
 public class DeviceRuleInfo

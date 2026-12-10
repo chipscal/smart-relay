@@ -2,7 +2,26 @@
 <?xaml-comp compile="true" ?>
 <ResourceDictionary 
     xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
-    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+    xmlns:common="clr-namespace:Clab.Smart.Relay.App.Common">
+
+    <common:EditorWidthConverter x:Key="EditorWidthConverter" />
+
+    <Style x:Key="DeviceEditorLayout" TargetType="VerticalStackLayout">
+        <Setter Property="Grid.Row" Value="1" />
+        <Setter Property="Grid.ColumnSpan" Value="3" />
+    </Style>
+
+    <Style x:Key="AdaptiveDeviceEditorLayout" TargetType="VerticalStackLayout" BasedOn="{StaticResource DeviceEditorLayout}">
+        <Style.Triggers>
+            <DataTrigger TargetType="VerticalStackLayout" Value="True"
+                         Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=Width, Converter={StaticResource EditorWidthConverter}}">
+                <Setter Property="Grid.Column" Value="1" />
+                <Setter Property="Grid.ColumnSpan" Value="1" />
+                <Setter Property="MaximumWidthRequest" Value="640" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
 
     <Style TargetType="ActivityIndicator">
         <Setter Property="Color" Value="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource White}}" />
