@@ -14,7 +14,7 @@
 - `main` is the current default branch. For work that needs commits, use a task branch based on `main` and target `main` in the pull request. Protect other shared branches in the same way if they are introduced.
 - Name agent-owned branches `agent/<short-task-name>` or `agent/<issue-number>-<short-task-name>`. Ask before committing to a branch owned by a person. Keep changes in the working tree when the task only calls for file edits.
 - Write commit messages in English. Get the owner's authorization before pushing or opening a pull request. Use a draft pull request that describes the changes, any issue addressed, and how to verify the result. The owner merges it.
-- When the owner defers verification to the end of the sprint, record the outstanding checks in the PR conversation and apply `pending-verification`. Use the [sprint verification workflow](docs/issues.md#5-sprint-verification).
+- When the owner asks for a PR and any required verification is outstanding, apply `pending-verification` and list the remaining checks in a top-level PR conversation comment. Treat those checks as deferred to sprint end unless the owner gives different instructions. Follow the [sprint verification workflow](docs/issues.md#5-sprint-verification).
 - Avoid destructive Git operations, including hard resets, history rewrites, and force pushes. When assigned a tracked issue, read its acceptance criteria and dependencies before making changes.
 
 ## Project layout

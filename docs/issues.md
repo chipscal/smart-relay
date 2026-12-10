@@ -97,7 +97,7 @@ The script creates or updates the labels, checks numbered blockers, publishes un
 
 ## 5. Sprint verification
 
-When the owner defers checks on a PR to the end of the sprint, post a top-level comment in the PR conversation with the outstanding checks, then apply `pending-verification` to the PR. Update its existing **Pending verification** comment if the list changes. Keep the comment and label after merge so the checks can be found at sprint end.
+When the owner asks for a PR and required checks are still outstanding, defer those checks to sprint end unless the owner gives different instructions. Post them in a top-level **Pending verification** comment in the PR conversation and apply `pending-verification`. Use the same workflow when the owner defers checks on an existing PR. Update the existing comment if the list changes and keep the comment and label after merge so the checks can be found at sprint end.
 
 Write each check as a checklist item with the affected app or firmware target, prerequisites, steps or exact commands, and expected results. Include the relevant build, board role, or platform when it affects the outcome. Use placeholders for environment-specific values.
 
