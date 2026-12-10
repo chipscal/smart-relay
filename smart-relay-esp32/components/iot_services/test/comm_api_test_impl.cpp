@@ -84,6 +84,36 @@ void comm_api_test_impl() {
     TEST_ASSERT(program.relay_status(16));
     TEST_ASSERT(program.relay_status(1) == false);
 
+    TEST_ASSERT_EQUAL(ESP_OK, program.parse_from("{103,110,3,2}[r0]"));
+    TEST_ASSERT_FALSE(program.is_active_at(102));
+    TEST_ASSERT_TRUE(program.is_active_at(103));
+    TEST_ASSERT_TRUE(program.is_active_at(105));
+    TEST_ASSERT_FALSE(program.is_active_at(106));
+    TEST_ASSERT_FALSE(program.is_active_at(107));
+    TEST_ASSERT_TRUE(program.is_active_at(108));
+    TEST_ASSERT_TRUE(program.is_active_at(109));
+    TEST_ASSERT_FALSE(program.is_active_at(110));
+
+    TEST_ASSERT_EQUAL(ESP_OK, program.parse_from("{103,110,3,0}[r0]"));
+    TEST_ASSERT_FALSE(program.is_active_at(102));
+    TEST_ASSERT_TRUE(program.is_active_at(103));
+    TEST_ASSERT_TRUE(program.is_active_at(105));
+    TEST_ASSERT_FALSE(program.is_active_at(106));
+    TEST_ASSERT_FALSE(program.is_active_at(108));
+
+    TEST_ASSERT_EQUAL(ESP_OK, program.parse_from("{103,105,3,0}[r0]"));
+    TEST_ASSERT_TRUE(program.is_active_at(104));
+    TEST_ASSERT_FALSE(program.is_active_at(105));
+    TEST_ASSERT_EQUAL(ESP_OK, program.parse_from("{103,110,0,2}[r0]"));
+    TEST_ASSERT_FALSE(program.is_active_at(103));
+
+    program.start_ts = 0;
+    program.end_ts = UINT32_MAX;
+    program.duration = UINT32_MAX - 1;
+    program.idle = 2;
+    TEST_ASSERT_TRUE(program.is_active_at(UINT32_MAX - 2));
+    TEST_ASSERT_FALSE(program.is_active_at(UINT32_MAX - 1));
+    TEST_ASSERT_FALSE(program.is_active_at(UINT32_MAX));
 }
 
 #ifdef __cplusplus
