@@ -31,6 +31,7 @@ static const char *TAG = "plugins::control";
 
 namespace clab::plugins {
 
+    static constexpr char override_alias[] = "over";
     static constexpr std::string_view rule_prefix = "rule";
     static constexpr std::string_view rule_limits_alias = "rule_limits";
     static constexpr std::string_view program_prefix = "prog";
@@ -53,9 +54,38 @@ namespace clab::plugins {
     }
 
     TaskHandle_t    control_task_handle             = NULL;
-    clab::iot_services::des_status_t overrides;
+    static clab::iot_services::des_status_t overrides {};
 
-    SemaphoreHandle_t                                                      control_mutex = NULL;
+    static SemaphoreHandle_t control_mutex = nullptr;
+
+    static clab::iot_services::des_status_t override_snapshot() {
+        xSemaphoreTake(control_mutex, portMAX_DELAY);
+        const auto snapshot = overrides;
+        xSemaphoreGive(control_mutex);
+        return snapshot;
+    }
+
+    static void set_override(const clab::iot_services::des_status_t &candidate) {
+        xSemaphoreTake(control_mutex, portMAX_DELAY);
+        overrides = candidate;
+        xSemaphoreGive(control_mutex);
+    }
+
+    static void restore_override() {
+        char record[clab::iot_services::OVERRIDE_RECORD_CAPACITY];
+        size_t size;
+        const auto result = clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE,
+                override_alias, record, sizeof(record), &size);
+        if (result != ESP_OK)
+            return;
+
+        clab::iot_services::des_status_t stored;
+        if (stored.decode_override({record, size}, clab::iot_services::io_n_latch, clab::iot_services::io_n_relay) != ESP_OK) {
+            ESP_LOGW(TAG, "Ignoring invalid stored override");
+            return;
+        }
+        set_override(stored);
+    }
     
     
     static void on_property_update(const char *topic, const char *payload, size_t payload_size);
@@ -85,7 +115,8 @@ namespace clab::plugins {
             if (result != ESP_OK) {
                 ESP_LOGE(TAG, "Cannot read control input status: %s", esp_err_to_name(result));
             } else {
-                result = clab::iot_services::ctrl_loop(program_ts, uptime, actual_status, overrides);
+                auto applied_override = override_snapshot();
+                result = clab::iot_services::ctrl_loop(program_ts, uptime, actual_status, applied_override);
                 if (result != ESP_OK)
                     ESP_LOGE(TAG, "Error during control loop: %s", esp_err_to_name(result));
             }
@@ -111,24 +142,13 @@ namespace clab::plugins {
     }
 
     esp_err_t control_plugin() {
-        constexpr unsigned int buffer_needs[] = {
-                clab::iot_services::io_buffer_report_size,
-                2 * sizeof(uint32_t), 
-                32 + 1,
-                255
-        };
-
-        if (control_mutex == NULL) {
-            control_mutex = xSemaphoreCreateMutex(); //In tests may have been already allocated
-            ESP_LOGI(TAG, "Control plugin mutex created...");
+        if (!control_mutex) {
+            control_mutex = xSemaphoreCreateMutex();
+            if (!control_mutex)
+                return ESP_ERR_NO_MEM;
         }
 
-        uint8_t buffer[clab::iot_services::alligned_big_enough(clab::iot_services::array_max(buffer_needs))];
-        size_t  out_size = 0;
-        uint8_t prop_value_buffer[clab::iot_services::alligned_big_enough(clab::iot_services::array_max(buffer_needs))];
-        size_t  prop_size = 0;
-
-        memset(&overrides, 0, sizeof(clab::iot_services::des_status_t));
+        restore_override();
 
         ESP_ERROR_CHECK(clab::iot_services::ctrl_init(true));
         ESP_LOGI(TAG, "Control service intialized...");
@@ -148,55 +168,6 @@ namespace clab::plugins {
         ESP_ERROR_CHECK(comm_sub_message(topic_buffer, on_cmd_received));
 
         ESP_ERROR_CHECK(comm_sub_message("/dev/+/telem", on_telem_received));
-
-        if (clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, "over", (char *)buffer, sizeof(buffer), &out_size) == ESP_OK) {
-            ESP_LOGI(TAG, "Founded setting \"over\":%.*s - size: %u", out_size, buffer, out_size);
-            
-            if (mbedtls_base64_decode(prop_value_buffer, sizeof(prop_value_buffer), &prop_size, buffer, out_size) == 0) {
-                
-                clab::iot_services::sprint_array_hex((char *)buffer, prop_value_buffer, prop_size);
-                ESP_LOGI(TAG, "Property: %s, Decoded size: %u", buffer, prop_size);
-
-                uint32_t mask = 0;
-                memcpy((uint8_t *)&(mask), prop_value_buffer, sizeof(uint32_t));
-                if (!clab::iot_services::is_little_endian()) {
-                    mask = clab::iot_services::swap_uint32(mask);
-                }
-                overrides.latch_mask = mask;
-
-                memcpy((uint8_t *)&(overrides.relay_mask), prop_value_buffer + sizeof(uint32_t), sizeof(uint32_t));
-                if (!clab::iot_services::is_little_endian()) {
-                    overrides.relay_mask = clab::iot_services::swap_uint32(overrides.relay_mask);
-                }
-            } 
-            
-            clab::iot_services::sprint_uint32_binary((char *)buffer, overrides.latch_mask);
-            ESP_LOGI(TAG, "Latch override: %s", buffer);
-
-            clab::iot_services::sprint_uint32_binary((char *)buffer, overrides.relay_mask);
-            ESP_LOGI(TAG, "Relay override: %s", buffer);
-        }
-        else {
-            memcpy(prop_value_buffer, &(overrides.latch_mask), sizeof(uint32_t));
-            memcpy(prop_value_buffer + sizeof(uint32_t), &(overrides.latch_mask), sizeof(uint32_t));
-            
-            size_t encoded_size;
-
-            if (mbedtls_base64_encode((unsigned char *)buffer, sizeof(buffer), 
-                    &encoded_size, (const unsigned char *)prop_value_buffer, 2 * sizeof(uint32_t)) < 0) {
-                ESP_LOGE(TAG, "Unable to byte64 encode overrides, too big!");
-                return ESP_FAIL;
-            }
-
-            ESP_LOGI(TAG, "Saving <over>: %.*s, (%d bytes)", encoded_size, (unsigned char *)buffer, encoded_size);
-            esp_err_t result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, 
-                    "over", (char *)buffer, encoded_size); 
-            if (result != ESP_OK) {
-                ESP_LOGE(TAG, "Unable to save property!");
-                return ESP_FAIL;
-            }
-            
-        }
 
         auto task_result = xTaskCreate(control_task, "control", 4096, NULL, tskIDLE_PRIORITY, &control_task_handle); 
         if (task_result != pdPASS ) {
@@ -366,7 +337,7 @@ namespace clab::plugins {
                 if (result == ESP_OK) {
                     response = "ok";
                     const auto utc = network_time_is_synchronized() ? clab::iot_services::rtc_get_utc() : 0;
-                    requests = clab::iot_services::ctrl_get_output_requests(utc, overrides);
+                    requests = clab::iot_services::ctrl_get_output_requests(utc, override_snapshot());
                     publish_automation_state();
                 }
             }
@@ -450,23 +421,21 @@ namespace clab::plugins {
 
         }
 
-        if (alias_string.compare("over") == 0) {
-            if (mbedtls_base64_decode(decoded_buffer, sizeof(decoded_buffer), &decoded_size, 
-                    (const unsigned char *)payload, payload_size) != 0) {
-                ESP_LOGE(TAG, "Malformed or too big message!");
+        if (alias_string == override_alias) {
+            clab::iot_services::des_status_t candidate;
+            if (candidate.decode_override({payload, payload_size}, clab::iot_services::io_n_latch,
+                        clab::iot_services::io_n_relay) != ESP_OK) {
+                ESP_LOGW(TAG, "Ignoring invalid override");
                 return;
             }
 
-            memcpy(&(overrides.latch_mask), decoded_buffer, sizeof(uint32_t));
-            if (!clab::iot_services::is_little_endian()) {
-                overrides.latch_mask = clab::iot_services::swap_uint32(overrides.latch_mask);
+            // The MQTT callback serializes writes. Commit before publishing a new pair to the control task.
+            result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, override_alias, payload, payload_size);
+            if (result != ESP_OK) {
+                ESP_LOGE(TAG, "Unable to save override: %s", esp_err_to_name(result));
+                return;
             }
-
-            memcpy(&(overrides.relay_mask), decoded_buffer + sizeof(uint32_t), sizeof(uint32_t));
-            if (!clab::iot_services::is_little_endian()) {
-                overrides.relay_mask = clab::iot_services::swap_uint32(overrides.relay_mask);
-            }
-
+            set_override(candidate);
             prop_is_ok = true;
         }
 
@@ -540,14 +509,10 @@ namespace clab::plugins {
                 return;
             }
 
-            uint8_t decoded_program[clab::iot_services::PROGRAM_TEXT_MAX_SIZE];
             clab::iot_services::dev_program_t program = {};
-            if (mbedtls_base64_decode(decoded_program, sizeof(decoded_program), &decoded_size,
-                        reinterpret_cast<const unsigned char *>(payload), payload_size) != 0 ||
-                    program.parse_from(std::string_view(reinterpret_cast<const char *>(decoded_program), decoded_size)) != ESP_OK ||
-                    program.start_ts >= program.end_ts || program.duration == 0 || program.is_empty() ||
-                    (static_cast<uint64_t>(program.relay_mask) >> clab::iot_services::io_n_relay) != 0 ||
-                    (static_cast<uint64_t>(program.latch_mask) >> clab::iot_services::io_n_latch) != 0) {
+            if (program.decode_record({payload, payload_size}, clab::iot_services::io_n_latch,
+                        clab::iot_services::io_n_relay) != ESP_OK ||
+                    program.start_ts >= program.end_ts || program.duration == 0 || program.is_empty()) {
                 ESP_LOGW(TAG, "Invalid program schedule or outputs");
                 return;
             }
@@ -566,7 +531,7 @@ namespace clab::plugins {
             }
             ESP_LOGI(TAG, "Program %u saved and applied", static_cast<unsigned int>(idx));
             prop_is_ok = true;
-        } else if (prop_is_ok) {
+        } else if (prop_is_ok && alias_string != override_alias) {
             // Save on storage...
             ESP_LOGI(TAG, "Saving data: %.*s, (%d bytes)", payload_size, payload, payload_size);
             result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, 
@@ -663,7 +628,9 @@ namespace clab::plugins {
             if (property_valid) {
                 const std::string_view alias(key_buffer);
                 size_t slot = 0;
-                if (alias == rule_limits_alias) {
+                if (alias == override_alias) {
+                    property_found = override_snapshot().encode_override(property_buffer, sizeof(property_buffer), out_size) == ESP_OK;
+                } else if (alias == rule_limits_alias) {
                     const uint8_t limits[] = {CONFIG_IOT_CRULE_MAX, CONFIG_IOT_CRULE_SIZE};
                     property_found = mbedtls_base64_encode(property_buffer, sizeof(property_buffer),
                             &out_size, limits, sizeof(limits)) == 0;
@@ -688,6 +655,11 @@ namespace clab::plugins {
                             is_paused_record(reinterpret_cast<const char *>(property_buffer), out_size)) {
                         --out_size;
                         memmove(property_buffer, property_buffer + 1, out_size);
+                    }
+                    if (property_found && alias.starts_with(program_prefix)) {
+                        clab::iot_services::dev_program_t stored;
+                        property_found = stored.decode_record({reinterpret_cast<const char *>(property_buffer), out_size},
+                                clab::iot_services::io_n_latch, clab::iot_services::io_n_relay) == ESP_OK;
                     }
                 }
             }

@@ -123,6 +123,62 @@ void comm_api_test_impl() {
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, program.parse_from("{103,110,3,2}[r32]"));
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, program.parse_from("{103,110,3,2}[r0,]"));
     TEST_ASSERT_EQUAL_UINT32(UINT32_C(1) << 31, program.relay_mask);
+
+    // The MQTT and NVS paths share the same decoder, including board output validation.
+    const auto decode_stored_program = [&program](std::string_view text) {
+        uint8_t encoded[clab::iot_services::PROGRAM_BASE64_MAX_SIZE + 1];
+        size_t size;
+        const auto result = mbedtls_base64_encode(encoded, sizeof(encoded), &size,
+                reinterpret_cast<const uint8_t *>(text.data()), text.size());
+        return result == 0 ? program.decode_record({reinterpret_cast<const char *>(encoded), size}, 0, 1) : ESP_FAIL;
+    };
+
+    TEST_ASSERT_EQUAL(ESP_OK, decode_stored_program("{103,110,3,2}[r0]"));
+    constexpr std::string_view invalid_programs[] = {
+        "{200,220,4}[r0]",
+        "{200,220,4,0}[r0",
+        "{200,220,4,0x}[r0]",
+        "{200,220,-4,0}[r0]",
+        "{200,4294967296,4,0}[r0]",
+        "{200,220,4,0}[d0]",
+        "{200,220,4,0}[r0,r32]",
+        "{200,220,4,0}[r0,r1]",
+        "{200,220,4,0}[r0,l0]",
+    };
+    for (const auto invalid : invalid_programs) {
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, decode_stored_program(invalid));
+        TEST_ASSERT_EQUAL_UINT32(103, program.start_ts);
+        TEST_ASSERT_EQUAL_UINT32(110, program.end_ts);
+        TEST_ASSERT_EQUAL_UINT32(3, program.duration);
+        TEST_ASSERT_EQUAL_UINT32(2, program.idle);
+        TEST_ASSERT_EQUAL_UINT32(0, program.latch_mask);
+        TEST_ASSERT_EQUAL_UINT32(1, program.relay_mask);
+    }
+
+    clab::iot_services::des_status_t override {};
+    constexpr std::string_view override_record = "AQAAgAIAAAA=";
+    TEST_ASSERT_EQUAL(ESP_OK, override.decode_override(override_record, 32, 2));
+    TEST_ASSERT_EQUAL_UINT32(UINT32_C(0x80000001), override.latch_mask);
+    TEST_ASSERT_EQUAL_UINT32(2, override.relay_mask);
+
+    uint8_t encoded_override[clab::iot_services::OVERRIDE_RECORD_CAPACITY];
+    size_t encoded_size;
+    TEST_ASSERT_EQUAL(ESP_OK, override.encode_override(encoded_override, sizeof(encoded_override), encoded_size));
+    TEST_ASSERT_EQUAL_UINT(override_record.size(), encoded_size);
+    TEST_ASSERT_EQUAL_MEMORY(override_record.data(), encoded_override, encoded_size);
+
+    for (const auto invalid : {"", "AQAAAA==", "AQAAgAIAAA==", "AQAAgAIAAAAA", "AQAAgAIAAA?="}) {
+        TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, override.decode_override(invalid, 32, 2));
+        TEST_ASSERT_EQUAL_UINT32(UINT32_C(0x80000001), override.latch_mask);
+        TEST_ASSERT_EQUAL_UINT32(2, override.relay_mask);
+    }
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, override.decode_override(override_record, 31, 2));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, override.decode_override(override_record, 32, 1));
+    TEST_ASSERT_EQUAL_UINT32(UINT32_C(0x80000001), override.latch_mask);
+    TEST_ASSERT_EQUAL_UINT32(2, override.relay_mask);
+    TEST_ASSERT_EQUAL(ESP_OK, override.decode_override("AAAAAAEAAAA=", 0, 1));
+    TEST_ASSERT_EQUAL_UINT32(0, override.latch_mask);
+    TEST_ASSERT_EQUAL_UINT32(1, override.relay_mask);
 }
 
 #ifdef __cplusplus

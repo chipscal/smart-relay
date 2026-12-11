@@ -435,6 +435,11 @@ namespace clab::iot_services
     inline constexpr size_t PROGRAM_TEXT_MAX_SIZE = 320;
     inline constexpr size_t PROGRAM_BASE64_MAX_SIZE = 4 * ((PROGRAM_TEXT_MAX_SIZE + 2) / 3);
 
+    /// @brief Check whether every requested bit has a corresponding output.
+    constexpr bool output_mask_fits(uint32_t mask, size_t output_count) {
+        return output_count >= 32 || (mask >> output_count) == 0;
+    }
+
     /// @brief Device program definition.
     struct dev_program_t {
         /// @brief Active latch definition.
@@ -493,6 +498,10 @@ namespace clab::iot_services
         /// (e.g. "{1744047771,1751305371,14400,72000}[r0,l0]")
         /// @return ESP_OK on success.
         esp_err_t parse_from(std::string_view program);
+
+        /// @brief Decode a serialized program and validate its outputs against the board.
+        /// @note Leaves the current program unchanged on error.
+        esp_err_t decode_record(std::string_view record, size_t latch_count, size_t relay_count);
     };
 
 
@@ -673,12 +682,23 @@ namespace clab::iot_services
 
     };
 
+    // Two 32-bit masks, Base64 encoded with space for the terminating NUL.
+    inline constexpr size_t OVERRIDE_RECORD_CAPACITY = 4 * ((2 * sizeof(uint32_t) + 2) / 3) + 1;
+
     /// @brief Desired status rapresentation.
     struct des_status_t {
         /// @brief Latch port status - (1 << idx) => means Latch[idx] should be enabled.
         uint32_t    latch_mask;
         /// @brief Relay port status - (1 << idx) => means Relay[idx] should be enabled.
         uint32_t    relay_mask;
+
+        /// @brief Decode an override with two little-endian masks, latch first.
+        /// @note Leaves the current masks unchanged on error.
+        esp_err_t decode_override(std::string_view record, size_t latch_count, size_t relay_count);
+
+        /// @brief Encode the override into a buffer of at least OVERRIDE_RECORD_CAPACITY bytes.
+        /// @param written Encoded length excluding the terminating NUL.
+        esp_err_t encode_override(uint8_t *buffer, size_t capacity, size_t &written) const;
         // /// @brief Led channel status - (1 << idx) => means Led[idx] control should be enabled.
         // uint8_t     led_mask;
 

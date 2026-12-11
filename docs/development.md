@@ -136,3 +136,7 @@ idf.py -T iot_services build
 ```
 
 Flashing the test project installs the Unity test application. On a board reserved for these tests, use `idf.py -T iot_services -p COMx flash monitor` and select the required cases from the UART menu. The MAUI solution currently contains the app project and no automated test project.
+
+Select **Comm API** for override and program record validation. Expect valid records to round-trip, truncated or malformed records to fail, and unsupported output bits or indices to leave the previously decoded values intact.
+
+For the production firmware bench check, flash the normal image and use an unloaded relay. Apply an override from the app and confirm the matching value and output telemetry. Restart the board and read the override again. On a bench fixture with both latch and relay outputs, alternate two valid mask pairs and inspect the applied snapshot at each control-loop update. Every snapshot should be one complete pair. If storage failure can be injected on the fixture, check that the write emits no success echo and that querying returns the previous applied pair. Save a valid program and verify it remains listed after restart. A test image with a stored program referencing an unavailable output should ignore the entire record at boot.
