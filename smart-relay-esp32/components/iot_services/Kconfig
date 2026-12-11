@@ -17,9 +17,11 @@ menu "IoT Service"
 
     config IOT_BOARD_HREV
         int "Board hardware revision"
+        range 0 255
         default 1
-        help 
-            Board revision is used to select proper board pinout
+        help
+            Selects the board pinout and is reported as the hardware revision in telemetry.
+            Smart Relay WiFi R1 rev. 0.1 uses 1.
 
     config IOT_CRULE_SIZE
         int "Combined rule size"

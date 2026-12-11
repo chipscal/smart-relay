@@ -6,7 +6,7 @@ The firmware is an ESP-IDF project rooted at [`smart-relay-esp32/`](../../../sma
 
 The default [`Kconfig` board choice](../../../smart-relay-esp32/components/iot_services/Kconfig) is **Smart Relay WiFi R1**. The [rev. 0.1 pinout header](../../../smart-relay-esp32/components/iot_services/include/iot_services/pinouts/rev_0_1/smart_relay_wifi_r1_rev_0_1.h) defines one relay output, three digital inputs, one voltage input, one pulse input, one temperature input, and one LED. It declares zero latch outputs and zero current inputs. The **Dev** option points to a [development pinout template](../../../smart-relay-esp32/components/iot_services/include/iot_services/pinouts/dev_board.h) that expects board-specific definitions.
 
-Use the [board selector](../../../smart-relay-esp32/components/iot_services/include/iot_services/pinouts/esp32_board.h) and the selected pinout header to verify the mapping for a build. The hardware revision published by telemetry comes from `CONFIG_IOT_BOARD_HREV`.
+In `idf.py menuconfig`, set **IoT Service → Board hardware revision** to `1` for Smart Relay WiFi R1 rev. 0.1. The [board selector](../../../smart-relay-esp32/components/iot_services/include/iot_services/pinouts/esp32_board.h) uses `CONFIG_IOT_BOARD_HREV` to select the pinout and reports an error for any other Smart Relay WiFi R1 revision. Telemetry sends the same numeric revision as its hardware revision byte.
 
 ## Startup and control
 
