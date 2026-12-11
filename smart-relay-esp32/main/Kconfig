@@ -57,12 +57,6 @@ menu "Main Service"
         help 
             Used to set listening port.
     
-    config MAIN_MQTT_BROKER_DIN_CONF_CHANNEL
-        int "Mqtt broker start locally if digital input high"
-        default 1
-        help 
-            Used to decide if MQTT broker is needed.
-
     config MAIN_MQTT_BROKER_DEFAULT_URI
         string "Mqtt broker default URI"
         help 

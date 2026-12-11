@@ -26,13 +26,19 @@ The app validates TLS with the platform trust store by default. To use the priva
 
 Use **Admin → Create private CA** on the app installation that will issue certificates. **Export broker certificate and key** takes the public DNS name or IP used by clients so the resulting server certificate has the correct subject alternative name. The archive contains `ca.crt`, `broker.crt`, and `broker.key` for the owner-managed Mosquitto server.
 
-**Export device certificate and key** issues a TLS client certificate for the selected relay UID. It bundles `ca.crt`, `device.crt`, and `device.key` for provisioning the firmware bridge when that feature is available. The private CA signing key stays in the issuing app's secure storage. Each archive contains the corresponding endpoint's private key.
+**Export device certificate and key** issues a TLS client certificate for the selected relay UID. It bundles `ca.crt`, `device.crt`, and `device.key` for MQTT setup over BLE. The private CA signing key stays in the issuing app's secure storage. Each archive contains the corresponding endpoint's private key.
 
 Set **Validity in years** before creating the CA or exporting a certificate. Defaults are five years for the CA and one year for broker and device certificates. When the selected duration extends beyond the CA's expiration, the issued certificate expires with the CA and the panel shows that limit and the effective date.
 
 To replace the private CA, set its new **Validity in years**, choose **Replace private CA**, and select **Replace CA** in the confirmation dialog. Check the new expiration and SHA-256 fingerprint in **Certificate authority**. Issue and install new broker and device certificates, import the new `ca.crt` in other app installations, then connect from **Home** to save the remote broker with the new CA.
 
 Use **Admin → Import public CA certificate** and select `ca.crt` to set the CA for new manual connections with **Trust the Smart Relay CA**. Import works on any app installation, including the one that issues certificates. The latest imported CA takes precedence for those connections, and certificate issuance continues to use the locally generated CA. To update **Last remote broker**, connect from **Home** with saving enabled. The app uses the server TLS certificate and optional MQTT username/password. If the bridge uses mutual TLS, configure Mosquitto with a separate listener for app connections that uses the server certificate and the app's MQTT credentials.
+
+### MQTT setup over BLE
+
+Open **Wi-Fi setup**, scan for a relay that already has Wi-Fi settings, and select it. Under **MQTT setup**, select **Read MQTT settings** to see the role loaded at boot, the saved role, and the saved remote authentication mode. Select **Broker** or **Client** and choose **Save local role**. Choose **Restart relay** and confirm to apply the choice. Once the relay is back, scan again and read its active role.
+
+After saving the broker role, enter the remote TLS hostname or address and port. For **Username and password**, enter both fields and select the public `ca.crt`. For **Client certificate**, select the device certificate ZIP exported from Admin. Choose **Save remote profile** and wait for confirmation. **Disable remote profile** removes the saved remote configuration. The relay reports the saved authentication mode and keeps the profile contents private. When the broker role is active, the firmware connects with the new profile after UTC synchronization. Check the relay's serial log for the live connection result.
 
 ## Source map
 

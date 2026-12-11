@@ -12,7 +12,7 @@ In `idf.py menuconfig`, set **IoT Service → Board hardware revision** to `1` f
 
 1. [`app_main`](../../../smart-relay-esp32/main/src/main.cpp) checks OTA image state. The diagnostic hook currently returns success without exercising the hardware.
 2. [`startup_plugin`](../../../smart-relay-esp32/main/src/startup.cpp) initializes the I²C bus, ADC, NVS, RTC, and I/O services. [`comm_plugin`](../../../smart-relay-esp32/main/src/comm.cpp) builds the device UID from the `R1` prefix and the station MAC address. The firmware starts BLE before Wi-Fi and uses the stored profile if one exists.
-3. The DIP switch selects the device's role. If the logical digital input specified by `CONFIG_MAIN_MQTT_BROKER_DIN_CONF_CHANNEL` reads high, `app_main` starts embedded Mosquitto and the UDP discovery server. The device uses its local broker. Otherwise, `app_main` broadcasts for the main device and retries discovery on errors. After a valid reply, it starts the MQTT client with the advertised IPv4 address and TCP port.
+3. The local MQTT role saved through BLE takes effect at boot. In broker mode, the firmware starts embedded Mosquitto and the UDP discovery server. Its own MQTT client connects over loopback. In client mode, the firmware broadcasts for the main device and retries discovery on errors. After a valid reply, it starts the MQTT client with the advertised IPv4 address and TCP port.
 4. [`control_plugin`](../../../smart-relay-esp32/main/src/control.cpp) loads stored settings, subscribes to MQTT commands and device telemetry, and starts the control task. [`ctrl_service.cpp`](../../../smart-relay-esp32/components/iot_services/src/ctrl_service.cpp) applies rules, programs, overrides, and port timing.
 5. The network task starts SNTP when Wi-Fi has an IPv4 address and publishes telemetry periodically after starting MQTT. BLE remains available for setup while Wi-Fi connects, during broker discovery and while the board is online.
 
@@ -33,6 +33,14 @@ Scheduled programs remain paused until the first successful SNTP synchronization
 A board without a saved profile leaves Wi-Fi and MQTT off. The provisioning service accepts credentials on an authenticated LE Secure Connections link. It tests the candidate in RAM and commits one NVS profile after it obtains IPv4. A failure restores the last saved Wi-Fi settings or stops the station. A successful update restarts the board so it starts its broker role or discovers its broker on the new network.
 
 The first successful profile includes a new Bluetooth PIN and a new BLE identity address. The advertised UID stays the same. The firmware removes the bonds made before the first profile is saved. Subsequent clients can pair using the new PIN. BLE OTA writes also require authenticated encryption.
+
+## MQTT setup over BLE
+
+After Wi-Fi provisioning, use the device-specific PIN and the [MQTT setup characteristic](../../protocol.md#mqtt-setup-over-ble) to save the local role. Devices with no saved role start as clients, including devices upgraded from DIP-switch-based firmware. Save broker mode on the designated main device and restart it. The saved role and the role selected at boot are both visible in BLE status.
+
+The same characteristic accepts a remote TLS profile with a CA certificate and either MQTT credentials or a client certificate and key. Changing the local role preserves the saved remote profile. In the active broker role, saving a replacement or disabling the profile changes just the bridge without restarting the relay. The embedded broker, discovery responder and relay control run independently of the remote connection. Configure both settings in the [MAUI app](../app/README.md#mqtt-setup-over-ble).
+
+Use an owner-managed Mosquitto MQTT 5 TLS listener with a server certificate for the configured hostname or address. On the remote broker, scope the bridge account to the installation and allow it to publish the upstream filters and subscribe to the downstream filters. Give the app account the corresponding opposite access. Use a dedicated namespace for the installation that preserves the Smart Relay topic names. See the [directions and topic filters](../../protocol.md#remote-mqtt-forwarding).
 
 | GATT attribute | Version 1 format |
 | --- | --- |

@@ -75,6 +75,7 @@ void gap_sync_cb(void) {
     }
     gap_addr_type = provisioning_has_settings() ? BLE_OWN_ADDR_RANDOM : BLE_OWN_ADDR_PUBLIC;
 
+    provisioning_gatt_ready();
     gap_advertise();
 }
 

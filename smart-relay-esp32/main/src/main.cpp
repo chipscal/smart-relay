@@ -12,9 +12,11 @@
 #include "plugin/startup.h"
 #include "plugin/comm.h"
 #include "plugin/control.h"
+#include "plugin/mqtt_bridge.h"
 #include "plugin/network_time.h"
 
 
+#include "ble/broker_setup.h"
 #include "ble/gap.h"
 #include "ble/gatt_svr.h"
 #include "esp_ota_ops.h"
@@ -33,21 +35,19 @@ extern "C" void ble_store_config_init(void);
 const char *MAIN_APP_TAG    = "MAIN";
 const char *OTA_APP_TAG     = "MAIN_OTA";
 
+static bool is_local_broker;
+
 static void run_network(void *arg) {
     const auto time_result = clab::plugins::network_time_start();
     if (time_result != ESP_OK)
         ESP_LOGE(MAIN_APP_TAG, "Cannot start network time: %s", esp_err_to_name(time_result));
 
     ESP_LOGI(MAIN_APP_TAG, "Wi-Fi is ready. Starting MQTT and broker discovery");
-    bool is_local_broker = false;
-    #if CONFIG_MAIN_MQTT_BROKER_DIN_CONF_CHANNEL != UINT8_MAX
-    if (clab::iot_services::io_digital_input_status(CONFIG_MAIN_MQTT_BROKER_DIN_CONF_CHANNEL)) {
+    if (is_local_broker) {
         ESP_ERROR_CHECK(clab::plugins::comm_discovery_server_start());
         ESP_ERROR_CHECK(clab::plugins::comm_mqtt_broker_start());
         vTaskDelay(pdMS_TO_TICKS(10000));
-        is_local_broker = true;
     }
-    #endif
     char        broker_address[16] = "127.0.0.1";
     uint32_t    broker_port = CONFIG_MAIN_MQTT_BROKER_LISTEN_PORT;
     if (!is_local_broker) {
@@ -63,6 +63,11 @@ static void run_network(void *arg) {
 
     ESP_ERROR_CHECK(clab::plugins::control_plugin());
 
+    if (is_local_broker) {
+        const auto result = clab::plugins::mqtt_bridge_start();
+        if (result != ESP_OK)
+            ESP_LOGW(MAIN_APP_TAG, "Cannot start the remote MQTT bridge: %s", esp_err_to_name(result));
+    }
 
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(CONFIG_MAIN_LOOP_INTERVAL_MILLIS));
@@ -133,6 +138,8 @@ extern "C" void app_main(void)
     if (time_result != ESP_OK)
         ESP_LOGE(MAIN_APP_TAG, "Cannot initialize network time: %s", esp_err_to_name(time_result));
     ESP_ERROR_CHECK(provisioning_init());
+    is_local_broker = broker_setup_init();
+    ESP_LOGI(MAIN_APP_TAG, "Local MQTT role: %s", is_local_broker ? "broker" : "client");
 
     // ESP-IDF 5.5 initializes the controller from nimble_port_init().
     ESP_ERROR_CHECK(nimble_port_init());

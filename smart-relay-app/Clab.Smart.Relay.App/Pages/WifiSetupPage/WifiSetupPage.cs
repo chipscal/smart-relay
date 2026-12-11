@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace Clab.Smart.Relay.App
 {
-    public sealed class WifiSetupPage : ContentPage
+    public sealed partial class WifiSetupPage : ContentPage
     {
         private readonly WifiProvisioning _provisioning = new();
         private readonly Picker  _devices  = new() { Title = "Select a nearby relay" };
@@ -19,7 +19,11 @@ namespace Clab.Smart.Relay.App
         {
             Title = "Wi-Fi setup";
             _devices.ItemDisplayBinding = new Binding(nameof(NearbyRelay.DeviceUID));
-            _devices.SelectedIndexChanged += (_, _) => UpdateControls();
+            _devices.SelectedIndexChanged += (_, _) =>
+            {
+                ResetBrokerSettings();
+                UpdateControls();
+            };
             _scan.Clicked += OnScanClicked;
             _apply.Clicked += OnApplyClicked;
             _time.Clicked += OnSetTimeServerClicked;
@@ -30,7 +34,7 @@ namespace Clab.Smart.Relay.App
                 Padding = new Thickness(24),
                 Spacing = 16,
                 MaximumWidthRequest = 520,
-                Children = { _scan, _devices, _network, _password, _apply, _time, _pin, _status }
+                Children = { _scan, _devices, _network, _password, _apply, _time, _pin, _status, CreateBrokerSettings() }
             };
             Content = new ScrollView { Content = form };
             UpdateControls();
@@ -40,6 +44,7 @@ namespace Clab.Smart.Relay.App
         {
             _work?.Cancel();
             _password.Text = string.Empty;
+            ClearBrokerCredentials();
             base.OnDisappearing();
         }
 
@@ -161,14 +166,15 @@ namespace Clab.Smart.Relay.App
 #endif
         }
 
-        private async Task RunAsync(string status, TimeSpan timeout, Func<CancellationToken, Task> action)
+        private async Task RunAsync(string status, TimeSpan timeout, Func<CancellationToken, Task> action, Label statusLabel = null)
         {
             if (_work != null)
                 return;
 
             using var work = new CancellationTokenSource(timeout);
             _work = work;
-            _status.Text = status;
+            statusLabel ??= _status;
+            statusLabel.Text = status;
             UpdateControls();
             try
             {
@@ -176,12 +182,12 @@ namespace Clab.Smart.Relay.App
             }
             catch (OperationCanceledException)
             {
-                _status.Text = "Bluetooth setup was cancelled or timed out.";
+                statusLabel.Text = "Bluetooth setup was cancelled or timed out.";
             }
             catch (Exception exception)
             {
                 System.Diagnostics.Debug.WriteLine($"Bluetooth setup failed with {exception.GetType().Name}.");
-                _status.Text = exception is ArgumentException or InvalidOperationException
+                statusLabel.Text = exception is ArgumentException or InvalidOperationException
                         ? exception.Message : "Bluetooth setup failed. Check that the relay is nearby and try again.";
             }
             finally
@@ -194,8 +200,10 @@ namespace Clab.Smart.Relay.App
         private void UpdateControls()
         {
             var isIdle = _work == null;
+            var hasRelay = _devices.SelectedIndex >= 0;
             _scan.IsEnabled = _devices.IsEnabled = _network.IsEnabled = _password.IsEnabled = isIdle;
-            _pin.IsEnabled = _apply.IsEnabled = _time.IsEnabled = isIdle && _devices.SelectedIndex >= 0;
+            _pin.IsEnabled = _apply.IsEnabled = _time.IsEnabled = isIdle && hasRelay;
+            UpdateBrokerControls(isIdle, hasRelay);
         }
     }
 }
