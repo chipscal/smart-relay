@@ -148,6 +148,12 @@ namespace clab::plugins {
                 break;
 
             const std::string topic(event->topic, event->topic_len);
+            const bool override_write = topic.ends_with("/prop/over/desired");
+            const bool program_write = topic.ends_with("/desired") && topic.find("/prop/prog") != std::string::npos;
+            if ((override_write || program_write) &&
+                    (event->current_data_offset != 0 || event->data_len != event->total_data_len))
+                break;
+
             if ((topic.ends_with("/enabled") || topic.ends_with("/delete")) &&
                     (event->retain || event->current_data_offset != 0 || event->data_len != event->total_data_len))
                 break;

@@ -210,7 +210,6 @@ namespace clab::iot_services {
         // --------------------- programs:
         paused_programs.fill(false);
         uint8_t encoded_program[PROGRAM_BASE64_MAX_SIZE + 1];
-        uint8_t decoded_program[PROGRAM_TEXT_MAX_SIZE];
         for (int k = 0; k < programs.size(); k++) {
             char key_buf[8];
             snprintf(key_buf, 8, "prog%d", k);
@@ -220,9 +219,8 @@ namespace clab::iot_services {
             if (init_from_storage && storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, key_buf,
                     reinterpret_cast<char *>(encoded_program), sizeof(encoded_program), &out_size) == ESP_OK) {
                 const size_t prefix_size = out_size > 0 && encoded_program[0] == automation_paused_prefix;
-                if (mbedtls_base64_decode(decoded_program, sizeof(decoded_program), &prop_size,
-                            encoded_program + prefix_size, out_size - prefix_size) != 0 ||
-                        programs[k].parse_from(std::string_view(reinterpret_cast<const char *>(decoded_program), prop_size)) != ESP_OK)
+                const std::string_view record(reinterpret_cast<const char *>(encoded_program + prefix_size), out_size - prefix_size);
+                if (programs[k].decode_record(record, io_n_latch, io_n_relay) != ESP_OK)
                     ESP_LOGW(TAG, "Ignoring invalid stored program %d", k);
                 else
                     paused_programs[k] = prefix_size != 0;
