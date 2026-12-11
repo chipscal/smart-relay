@@ -16,6 +16,24 @@ Open **Wi-Fi setup** from the app menu to configure a nearby relay over Bluetoot
 
 After Wi-Fi setup, **Set fallback time server** reads the relay's current setting and lets you save a hostname or IPv4 address over BLE. Clear the field to restore the default. The relay restarts after saving. This action works without a broker connection.
 
+## Remote broker connection
+
+Open **Home → Connect manually** and enter the broker's DNS name or IP address and its MQTT port. **Use TLS** starts enabled with port `8883`. Use a reachable MQTT 5 TCP listener. Enter the username and password together when the listener requires them. For the embedded LAN broker, **Scan local network** still discovers the relay using UDP.
+
+The app validates TLS with the platform trust store by default. To use the private Smart Relay CA, enable **Trust the Smart Relay CA**. **Save remote broker** is enabled initially. When a TLS connection succeeds with saving enabled, the app stores the endpoint, credentials, and selected CA in platform secure storage. **Scan → Last remote broker** can reconnect using those settings or forget them. Failed connections and plaintext connections leave the saved remote broker intact.
+
+### Private CA and certificates
+
+Use **Admin → Create private CA** on the app installation that will issue certificates. **Export broker certificate and key** takes the public DNS name or IP used by clients so the resulting server certificate has the correct subject alternative name. The archive contains `ca.crt`, `broker.crt`, and `broker.key` for the owner-managed Mosquitto server.
+
+**Export device certificate and key** issues a TLS client certificate for the selected relay UID. It bundles `ca.crt`, `device.crt`, and `device.key` for provisioning the firmware bridge when that feature is available. The private CA signing key stays in the issuing app's secure storage. Each archive contains the corresponding endpoint's private key.
+
+Set **Validity in years** before creating the CA or exporting a certificate. Defaults are five years for the CA and one year for broker and device certificates. When the selected duration extends beyond the CA's expiration, the issued certificate expires with the CA and the panel shows that limit and the effective date.
+
+To replace the private CA, set its new **Validity in years**, choose **Replace private CA**, and select **Replace CA** in the confirmation dialog. Check the new expiration and SHA-256 fingerprint in **Certificate authority**. Issue and install new broker and device certificates, import the new `ca.crt` in other app installations, then connect from **Home** to save the remote broker with the new CA.
+
+Use **Admin → Import public CA certificate** and select `ca.crt` to set the CA for new manual connections with **Trust the Smart Relay CA**. Import works on any app installation, including the one that issues certificates. The latest imported CA takes precedence for those connections, and certificate issuance continues to use the locally generated CA. To update **Last remote broker**, connect from **Home** with saving enabled. The app uses the server TLS certificate and optional MQTT username/password. If the bridge uses mutual TLS, configure Mosquitto with a separate listener for app connections that uses the server certificate and the app's MQTT credentials.
+
 ## Source map
 
 | Source | Responsibility |

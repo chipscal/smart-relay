@@ -79,7 +79,7 @@ public class DiscoveryServiceClient : IDisposable
                                         foundBrokers.Add(new BrokerInfo
                                         {
                                             Name = match.Groups[1].Value,
-                                            Host = new IPAddress(address),
+                                            Host = new IPAddress(address).ToString(),
                                             Port = int.Parse(match.Groups[6].Value)
                                         });
                                     }
@@ -130,7 +130,16 @@ public class DiscoveryServiceClient : IDisposable
 
 public class BrokerInfo
 {
-    public string       Name {get; set;}
-    public IPAddress    Host {get; set;}
-    public int          Port {get; set;}
+    public string Name { get; set; }
+    public string Host { get; set; }
+    public int    Port { get; set; }
+
+    internal bool   UseTls        { get; init; }
+    internal bool   IsManual      { get; init; }
+    internal string Account       { get; init; }
+    internal string TrustedCaPem  { get; init; }
+
+    internal string Endpoint => Host.Contains(':') ? $"[{Host}]:{Port}" : $"{Host}:{Port}";
+
+    internal string ConnectionDisplay => string.IsNullOrWhiteSpace(Name) ? Endpoint : $"{Name} ({Endpoint})";
 }

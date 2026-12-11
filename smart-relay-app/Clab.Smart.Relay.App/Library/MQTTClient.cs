@@ -20,24 +20,8 @@ public class MqttSettings
     public int          Port                            { get; set; }
     public string       Username                        { get; set; }
     public string       Password                        { get; set; }
-    public string       CaFile                          { get; set; }
-    public string       CertificatePfx                  { get; set; }
-}
-
-public class MQTTNetCertificateProvider : IMqttClientCertificatesProvider
-{
-    public string PFXfilePath   { get; set; }
-
-    public MQTTNetCertificateProvider(string pfxfilePath)
-    {
-        PFXfilePath = pfxfilePath;
-    }
-    
-    public X509CertificateCollection GetCertificates()
-    {
-        var certfile = X509Certificate.CreateFromCertFile(PFXfilePath);
-        return new X509CertificateCollection{certfile};
-    }
+    public bool         UseTls                          { get; set; }
+    public string       TrustedCaPem                    { get; set; }
 }
     
 
@@ -64,10 +48,9 @@ public class MQTTClient
         remove { _mqttClient.ConnectingFailedAsync -= value; }
     }
 
-    private MQTTNetCertificateProvider _mqttCertProvider;
-
     private readonly ManagedMqttClientOptions _options;
     private readonly IManagedMqttClient       _mqttClient;
+    private readonly X509Certificate2        _trustedCa;
     private readonly CancellationTokenSource  _sessionClosed = new();
     private volatile bool                    _isClosed;
 
@@ -94,26 +77,18 @@ public class MQTTClient
             builder.WithTcpServer(settings.Address, settings.Port);
         }
 
-        if (!String.IsNullOrEmpty(settings.Username) && !String.IsNullOrEmpty(settings.Password))
-        {
+        if (!string.IsNullOrEmpty(settings.Username) && !string.IsNullOrEmpty(settings.Password))
             builder.WithCredentials(settings.Username, settings.Password);
-        }
 
-        if(!String.IsNullOrEmpty(settings.CaFile) && !String.IsNullOrEmpty(settings.CertificatePfx))
+        if (settings.UseTls)
         {
-            var cafile = X509Certificate.CreateFromCertFile(settings.CaFile);
-            var cafileConverted = new X509Certificate2(cafile);
-            _mqttCertProvider = new MQTTNetCertificateProvider(settings.CertificatePfx);
-            builder.WithTlsOptions(new MqttClientTlsOptions()
-                        {
-                            IgnoreCertificateRevocationErrors = true,
-                            IgnoreCertificateChainErrors = true,
-                            UseTls = true,
-                            TrustChain = [cafileConverted],
-                            ClientCertificatesProvider = _mqttCertProvider,
-                            AllowUntrustedCertificates = true, // Only for Development
-                            // CertificateValidationHandler = context => true // Per accettare manualmente certificati validi
-                        });
+            var tlsOptions = new MqttClientTlsOptions { UseTls = true, TargetHost = settings.Address };
+            if (settings.TrustedCaPem != null)
+            {
+                _trustedCa = X509Certificate2.CreateFromPem(settings.TrustedCaPem);
+                tlsOptions.TrustChain = [_trustedCa];
+            }
+            builder.WithTlsOptions(tlsOptions);
         }
         
         builder.WithProtocolVersion(MQTTnet.Formatter.MqttProtocolVersion.V500);                
@@ -157,7 +132,14 @@ public class MQTTClient
         }
         finally
         {
-            _mqttClient.Dispose();
+            try
+            {
+                _mqttClient.Dispose();
+            }
+            finally
+            {
+                _trustedCa?.Dispose();
+            }
         }
     }
 

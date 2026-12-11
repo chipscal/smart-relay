@@ -4,17 +4,27 @@
              x:Class="Clab.Smart.Relay.App.ScanPage">
 
     <ScrollView>
-        <Grid RowDefinitions="Auto,4*,0.5*,0.5*,0.5*,Auto" ColumnDefinitions="*,*,*"
+        <Grid RowDefinitions="Auto,Auto,4*,0.5*,0.5*,0.5*,Auto" ColumnDefinitions="*,*,*"
             Padding="30,30">
-            
+            <Border x:Name="RemoteBrokerCard" Grid.ColumnSpan="3" Padding="16" Margin="0,0,0,16"
+                    IsVisible="False" MaximumWidthRequest="520" HorizontalOptions="Fill">
+                <VerticalStackLayout Spacing="8">
+                    <Label Text="Last remote broker" FontAttributes="Bold" />
+                    <Label x:Name="RemoteBrokerEndpoint" LineBreakMode="WordWrap" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Button x:Name="ConnectRemoteBtn" Text="Connect" Clicked="OnConnectRemoteClicked" />
+                        <Button x:Name="ForgetRemoteBtn" Grid.Column="1" Text="Forget" Clicked="OnForgetRemoteClicked" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
 
-            <Label Grid.Row="0" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
-                Text="Founded brokers:"
+            <Label Grid.Row="1" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
+                Text="Local brokers"
                 Style="{StaticResource Headline}"
                 SemanticProperties.HeadingLevel="Level2" />
 
             
-            <CollectionView Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3"
+            <CollectionView Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3"
                     ItemsSource="{Binding Items}" 
                     SelectionMode="Single" 
                     x:Name="BrokerCollectionView"
@@ -60,27 +70,27 @@
                 </CollectionView.ItemTemplate>
             </CollectionView>
 
-            <Entry Grid.Row="2" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
+            <Entry Grid.Row="3" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
                 x:Name="UsernameEntry"
                 Placeholder="Enter username"
                 Keyboard="Default"
                 FontSize="18" />
 
-            <Entry Grid.Row="3" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
+            <Entry Grid.Row="4" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
                 x:Name="PasswordEntry"
                 Placeholder="Enter password"
                 Keyboard="Default"
                 FontSize="18"
                 IsPassword="True" />
 
-            <Button Grid.Row="4" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
+            <Button Grid.Row="5" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
                 x:Name="ConnectBtn"
                 Text="Connect" 
                 SemanticProperties.Hint="Connects to selected Broker"
                 Clicked="OnConnectClicked"
                 HorizontalOptions="Fill" />
 
-            <Label Grid.Row="5" Grid.ColumnSpan="3"
+            <Label Grid.Row="6" Grid.ColumnSpan="3"
                    x:Name="ConnectionStatus" IsVisible="False" />
         </Grid>
     </ScrollView>

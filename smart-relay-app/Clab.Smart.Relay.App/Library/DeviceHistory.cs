@@ -20,9 +20,11 @@ namespace Clab.Smart.Relay.App
 
         private static string BrokerFolder(BrokerInfo broker)
         {
-            var identity = string.IsNullOrWhiteSpace(broker.Name)
-                    ? $"endpoint:{broker.Host}:{broker.Port}"
-                    : $"uid:{broker.Name.ToUpperInvariant()}";
+            var identity = broker.IsManual
+                    ? $"manual:{(broker.UseTls ? "mqtts" : "mqtt")}:{broker.Endpoint}:{Hash(broker.TrustedCaPem ?? string.Empty)}:{broker.Account}"
+                    : string.IsNullOrWhiteSpace(broker.Name)
+                            ? $"endpoint:{broker.Host}:{broker.Port}"
+                            : $"uid:{broker.Name.ToUpperInvariant()}";
             return Path.Combine(FileSystem.AppDataDirectory, "device-history-v1", Hash(identity));
         }
 

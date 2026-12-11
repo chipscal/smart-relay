@@ -31,4 +31,9 @@
         ContentTemplate="{DataTemplate local:WifiSetupPage}"
         Route="WifiSetupPage" />
 
+    <ShellContent Shell.NavBarIsVisible="True"
+        Title="Admin"
+        ContentTemplate="{DataTemplate local:AdminPage}"
+        Route="AdminPage" />
+
 </Shell>
