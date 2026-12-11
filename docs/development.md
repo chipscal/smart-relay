@@ -17,7 +17,7 @@ idf.py menuconfig
 
 | Area | Verify in `menuconfig` |
 | --- | --- |
-| **IoT Service** | Select **Smart Relay WiFi R1**. Enter the network name and password on the app's **Wi-Fi setup** page after flashing. |
+| **IoT Service** | Select **Smart Relay WiFi R1** and set **Board hardware revision** to `1` for rev. 0.1. Enter the network name and password on the app's **Wi-Fi setup** page after flashing. |
 | **Main Service** | Confirm the broker listen port, discovery port, and digital input used by the DIP switch. Kconfig defaults are TCP `1883` and UDP `46789`. The app uses that UDP port directly. |
 | **Bluetooth** | Enable NimBLE, Secure Connections and persistent bonding. Disable legacy pairing and Secure Connections debug keys. Fresh configurations use [sdkconfig.defaults](../smart-relay-esp32/sdkconfig.defaults). Verify these options in existing configurations before building. |
 | **Partition Table** | Verify whether the build uses the repository's custom `partitions.csv` and confirm that the selected flash size fits the intended layout. The custom layout contains a factory application and two OTA slots. |

@@ -497,7 +497,8 @@ namespace clab::iot_services {
 
         static_assert(EDGE_SREV < 16);
         static_assert(EDGE_SMINOR < 16);
-        static_assert(CONFIG_IOT_BOARD_HREV < 256);
+        static_assert(CONFIG_IOT_BOARD_HREV >= 0 && CONFIG_IOT_BOARD_HREV <= UINT8_MAX,
+                "The hardware revision must fit in the telemetry byte");
         static_assert(io_n_current < 16);
         static_assert(io_n_voltage < 16);
         static_assert(io_n_pulse < 16);

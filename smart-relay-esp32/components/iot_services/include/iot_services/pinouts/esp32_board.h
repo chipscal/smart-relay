@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sdkconfig.h"
+
 #define __MAKE_PULSE_ENTRY(p) { p, 0U }
 
 
@@ -32,11 +34,10 @@
     // "Board type definition" menu inside the Kconfig file
 
 #elif defined(CONFIG_SMART_RELAY_WIFI_R1)
-    #if CONFIG_EDGE_COM_HREV <= 1
+    #if CONFIG_IOT_BOARD_HREV == 1
         #include "rev_0_1/smart_relay_wifi_r1_rev_0_1.h"
     #else
-        //Note: you can also use hardware revision to load a different configuration
-        static_assert(false, "No configuration available for this revision");  
+        #error "Unsupported Smart Relay WiFi R1 hardware revision. Set CONFIG_IOT_BOARD_HREV to 1 for rev. 0.1."
     #endif
 #else
     static_assert(false, "No configuration available for this board");  
