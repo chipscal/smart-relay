@@ -1,6 +1,6 @@
 # Device protocol
 
-This reference describes messages exchanged by the app and firmware on the local network. The [architecture](architecture.md) describes the device roles.
+This reference describes messages exchanged by the app and firmware over the network and Bluetooth. The [architecture](architecture.md) describes the device roles.
 
 ## Broker discovery
 
@@ -133,6 +133,17 @@ Read status after each complete frame. The response has five bytes in order.
 | 4 | Saved remote authentication mode, `0` disabled, `1` MQTT credentials, or `2` client certificate |
 
 Wait for `3` before requesting a restart to apply a role change. Send hex `00 00 01 05` and read status `6` to confirm that the relay accepted it. The relay leaves a short window to read that status before calling the existing managed restart procedure. Scan again once it has restarted. The firmware checks the profile format, CA certificate, and client certificate/key pairing before saving the profile in a single NVS record. A malformed or incomplete write leaves the previous profile intact. BLE reports the saved mode. The serial log reports the live bridge connection.
+
+## Firmware update over BLE
+
+The update service uses UUID `d6f1d96d-594c-4c53-b1c6-144a1dfde6d8`. Both characteristics require encrypted, authenticated LE Secure Connections with a 16-byte key. The relay must already have an individual BLE PIN from first setup. Multibyte fields are little-endian. The app checks protocol version 3 before sending anything. When updating a relay with older firmware, install a compatible image and rollback-enabled bootloader over USB first.
+
+| Characteristic | UUID | Wire values |
+| --- | --- | --- |
+| Control | `7ad671aa-21c0-46a4-b722-270e3ae3d830` | Read 11 bytes in order: protocol version `uint8`, transfer state `uint8` (0 idle, 1 receiving, 2 restarting), next slot subtype `uint8` (`0xff` if unavailable), maximum data bytes per block `uint16`, slot capacity `uint32`, and ESP chip ID `uint16`. Write `0x01` followed by image size as `uint32` to begin, `0x02` to finalize, or `0x03` to cancel. |
+| Image data and boot result | `23408888-1f40-4cd8-9b89-ca8d45f8a5b0` | Write a `uint32` image offset followed by image bytes, using the reported block size as the upper limit. The final block contains its actual length. Read 21 bytes for the boot result. Byte 0 is protocol version 3, bytes 1–10 describe the running image, and bytes 11–20 describe the most recent rejected image. Each record contains the partition subtype, state (0 unavailable, 1 accepted, 2 rejected or aborted), and the first eight bytes of the image descriptor's ELF SHA-256. An unavailable record uses subtype `0xff`. |
+
+Use writes with response. Acknowledgment of a data write means the contiguous block was written to the inactive OTA partition. A cancel, disconnect before finalization, or invalid block leaves the current boot selection intact. Finalization checks the full image and the application name before selecting the new slot. After the relay reboots, the app reconnects by UID and uses the intended slot and image fingerprint to verify the boot result. If it cannot establish that result, it reports an unconfirmed update.
 
 ## Remote MQTT forwarding
 

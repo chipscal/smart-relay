@@ -1,4 +1,5 @@
 #include "ble/gap.h"
+#include "ble/gatt_ota.h"
 #include "ble/provisioning.h"
 #include <stdatomic.h>
 #include "freertos/FreeRTOS.h"
@@ -82,6 +83,7 @@ esp_err_t gap_wait_for_startup(uint32_t timeout_ms) {
 }
 
 void gap_reset_cb(int reason) {
+    gatt_ota_abort();
     ESP_LOGE(LOG_TAG_GAP, "BLE reset: reason = %d", reason);
 }
 
@@ -121,6 +123,7 @@ int gap_event_handler(struct ble_gap_event *event, void *arg) {
                  event->disconnect.reason);
 
         // Connection terminated; resume advertising
+        gatt_ota_abort();
         provisioning_disconnected();
         gap_advertise();
         gap_is_connected = false;
