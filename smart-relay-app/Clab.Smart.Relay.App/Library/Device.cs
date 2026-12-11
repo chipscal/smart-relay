@@ -9,6 +9,13 @@ using System.Text.RegularExpressions;
 
 namespace Clab.Smart.Relay.App;
 
+internal enum DeviceCommandResult
+{
+    UNCONFIRMED,
+    REJECTED,
+    ACKNOWLEDGED
+}
+
 internal enum PropertyQueryResult
 {
     UNCONFIRMED,
@@ -50,9 +57,10 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
 
     private static readonly TimeSpan PropertyQueryTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan PropertyWriteTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(10);
     private static readonly Regex PropertyValueTopic = new(@"^/dev/(\w+)/prop/(\w+)/value$");
-    private static readonly object QueryTimestampLock = new();
-    private static uint _lastQueryTimestamp;
+    private static readonly object CommandTimestampLock = new();
+    private static uint _lastCommandTimestamp;
 
     private readonly MQTTClient _mqttClient = mqttClient;
     private readonly object _stateLock = new();
@@ -60,6 +68,8 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
     private readonly object _propertyQueryLock = new();
     private readonly Dictionary<string, PropertyQuery> _propertyQueries = new();
     private readonly ConcurrentDictionary<string, PropertyWrite> _propertyWrites = new();
+    private readonly ConcurrentDictionary<(string Command, uint Timestamp), TaskCompletionSource<DeviceCommandResult>>
+            _commandResponses = new();
     private Task _selfRefreshSubscriptions;
     private long _lastTelemetryTimestamp;
     private DateTimeOffset? _lastSeen;
@@ -197,7 +207,7 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
 
     private Task OnCommandResponseAsync(string topic, ArraySegment<byte> payload)
     {
-        if (!topic.EndsWith("/nack", StringComparison.Ordinal))
+        if (topic.Split('/') is not ["", "dev", var deviceUID, "cmd", var command, "ack" or "nack"] || deviceUID != DeviceUID)
             return Task.CompletedTask;
 
         Span<byte> buffer = stackalloc byte[sizeof(uint)];
@@ -205,8 +215,10 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
             return Task.CompletedTask;
 
         var timestamp = BinaryPrimitives.ReadUInt32LittleEndian(buffer);
-        Debug.WriteLine($"Command[{timestamp}] topic: {topic} result: fail");
-        if (topic == string.Format(CmdAckTopicFormat, DeviceUID, "query", "nack"))
+        var rejected = topic.EndsWith("/nack", StringComparison.Ordinal);
+        if (rejected)
+            Debug.WriteLine($"Command[{timestamp}] topic: {topic} result: fail");
+        if (command == "query" && rejected)
         {
             KeyValuePair<string, PropertyQuery> request;
             lock (_propertyQueryLock)
@@ -215,6 +227,8 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
             if (request.Value != null)
                 CompletePropertyQuery(request.Key, request.Value, PropertyQueryResult.NOT_FOUND);
         }
+        if (_commandResponses.TryGetValue((command, timestamp), out var response))
+            response.TrySetResult(rejected ? DeviceCommandResult.REJECTED : DeviceCommandResult.ACKNOWLEDGED);
 
         return Task.CompletedTask;
     }
@@ -616,6 +630,14 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
         await _mqttClient.EnqueueMessageAsync(topic, GenerateMQTTCommandPayload(ts, null));
     }
 
+    internal async Task<bool> TryRestartAsync(CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _mqttClient.SessionClosedToken);
+        timeout.CancelAfter(CommandTimeout);
+        timeout.Token.ThrowIfCancellationRequested();
+        return await TryPublishCommandAsync("restart", NextCommandTimestamp(), default, timeout.Token);
+    }
+
     public async Task HardRestartAsync()
     {
         var topic = string.Format(CmdExecTopicFormat, DeviceUID, "restart-hard");
@@ -626,8 +648,11 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
 
     public async Task<bool> RefreshLatchAsync(CancellationToken cancellationToken = default)
     {
-        return await AcknowledgedCommandAsync("refresh", null, cancellationToken);
+        return await RequestLatchRefreshAsync(cancellationToken) == DeviceCommandResult.ACKNOWLEDGED;
     }
+
+    internal Task<DeviceCommandResult> RequestLatchRefreshAsync(CancellationToken cancellationToken) =>
+            RequestAcknowledgedCommandAsync("refresh", default, cancellationToken);
 
     public async Task<bool> TryQueryProperty(DeviceTags tag, CancellationToken cancellationToken = default)
     {
@@ -647,7 +672,7 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
             sendRequest = !_propertyQueries.TryGetValue(alias, out query);
             if (sendRequest)
             {
-                query = new PropertyQuery(NextQueryTimestamp());
+                query = new PropertyQuery(NextCommandTimestamp());
                 _propertyQueries.Add(alias, query);
             }
 
@@ -720,13 +745,13 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
         }
     }
 
-    private static uint NextQueryTimestamp()
+    private static uint NextCommandTimestamp()
     {
-        lock (QueryTimestampLock)
+        lock (CommandTimestampLock)
         {
             var unixTime = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            _lastQueryTimestamp = Math.Max(unixTime, _lastQueryTimestamp + 1);
-            return _lastQueryTimestamp;
+            _lastCommandTimestamp = Math.Max(unixTime, _lastCommandTimestamp + 1);
+            return _lastCommandTimestamp;
         }
     }
     
@@ -768,50 +793,47 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
 
     public async Task<bool> AcknowledgedCommandAsync(string command, ArraySegment<byte> payload, CancellationToken cancellationToken = default)
     {
-        if (command == null || _mqttClient.IsClosed || cancellationToken.IsCancellationRequested)
-            return false;
-
-        var ts = (int)(DateTime.UtcNow - DateTime.UnixEpoch).TotalSeconds;
-        int res = -2;
-
-        MQTTClient.MQTTMessageCallback ackLambda = async (string topic, ArraySegment<byte> payload) =>
-        {
-            var decoded = Convert.FromBase64String(Encoding.UTF8.GetString(payload));
-            
-            var buffer = new byte[sizeof(uint)];
-            Array.Copy(decoded, 0, buffer, 0, sizeof(uint));
-            if (!BitConverter.IsLittleEndian)
-                Array.Reverse(buffer, 0, sizeof(uint));
-            
-            var recvTs = BitConverter.ToUInt32(buffer);
-
-
-            if (recvTs == ts)
-            {
-                if (topic.ToLowerInvariant().EndsWith("/ack"))
-                    res = 0;
-                else
-                    res = -1;
-            }
-        };
-
-        var ackTopic = string.Format(CmdAckTopicFormat, DeviceUID, command, "#");
-        await _mqttClient.SubscribeAsync(ackTopic, ackLambda);
-
-        var topic = string.Format(CmdExecTopicFormat, DeviceUID, command);
-        
-        await _mqttClient.EnqueueMessageAsync(topic, GenerateMQTTCommandPayload(ts, payload));
-
-        while (!_mqttClient.IsClosed && !cancellationToken.IsCancellationRequested && res <= -2)
-        {
-            await Task.Delay(1000);
-        }
-
-        await _mqttClient.UnSubscribeAsync(ackTopic, ackLambda);
-
-        return res == 0;
+        return await RequestAcknowledgedCommandAsync(command, payload, cancellationToken) == DeviceCommandResult.ACKNOWLEDGED;
     }
-    
+
+    private async Task<DeviceCommandResult> RequestAcknowledgedCommandAsync(string command, ArraySegment<byte> payload,
+            CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(command) || _mqttClient.IsClosed || cancellationToken.IsCancellationRequested)
+            return DeviceCommandResult.UNCONFIRMED;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _mqttClient.SessionClosedToken);
+        timeout.CancelAfter(CommandTimeout);
+        var key = (Command: command, Timestamp: NextCommandTimestamp());
+        var response = new TaskCompletionSource<DeviceCommandResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await EnableSelfRefresh().WaitAsync(timeout.Token);
+            timeout.Token.ThrowIfCancellationRequested();
+            if (!_commandResponses.TryAdd(key, response) ||
+                    !await TryPublishCommandAsync(command, key.Timestamp, payload, timeout.Token))
+                return DeviceCommandResult.UNCONFIRMED;
+
+            return await response.Task.WaitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return DeviceCommandResult.UNCONFIRMED;
+        }
+        finally
+        {
+            _commandResponses.TryRemove(new KeyValuePair<(string, uint), TaskCompletionSource<DeviceCommandResult>>(key, response));
+        }
+    }
+
+    private Task<bool> TryPublishCommandAsync(string command, uint timestamp, ArraySegment<byte> payload,
+            CancellationToken cancellationToken)
+    {
+        var topic = string.Format(CmdExecTopicFormat, DeviceUID, command);
+        var message = GenerateMQTTCommandPayload(unchecked((int)timestamp), payload);
+        return _mqttClient.TryPublishAsync(topic, message, cancellationToken);
+    }
+
     internal static string GenerateMQTTCommandPayload(int ts, ReadOnlySpan<byte> payload)
     {
         var stream = new MemoryStream();
