@@ -306,7 +306,7 @@ int provisioning_register_gatt(void) {
     return result == 0 ? ble_gatts_add_svcs(services) : result;
 }
 
-void provisioning_gatt_ready(void) {
+int provisioning_gatt_ready(void) {
     uint16_t service_handle;
     uint16_t broker_handle;
     const auto service_result = ble_gatts_find_svc(&provisioning_service_uuid.u, &service_handle);
@@ -314,12 +314,13 @@ void provisioning_gatt_ready(void) {
     if (service_result != 0 || broker_result != 0) {
         ESP_LOGE(TAG, "MQTT setup characteristic is missing from GATT: service=%d characteristic=%d",
                 service_result, broker_result);
-        return;
+        return service_result != 0 ? service_result : broker_result;
     }
 
     ESP_LOGI(TAG, "BLE MQTT setup characteristic ready (handle: %u)", static_cast<unsigned>(broker_handle));
     // Let bonded clients with an older service range rediscover the appended characteristic.
     ble_svc_gatt_changed(service_handle, broker_handle);
+    return 0;
 }
 
 static esp_err_t start_wifi(const wifi_profile_t &profile) {

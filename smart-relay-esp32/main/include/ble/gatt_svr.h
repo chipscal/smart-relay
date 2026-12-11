@@ -53,7 +53,7 @@ static const ble_uuid128_t gatt_svr_chr_ota_data_uuid =
 extern "C" {
 #endif
   /// @brief Starts the services, Adjusts a host configuration object's settings to accommodate the specified service definition array, queues the svrs.
-  void gatt_svr_init();
+  int gatt_svr_init(void);
 #if __cplusplus
 }
 #endif

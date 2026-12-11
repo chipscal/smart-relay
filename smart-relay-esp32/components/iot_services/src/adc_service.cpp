@@ -28,6 +28,8 @@ static bool adc_calibration_init(adc_unit_t unit, adc_channel_t channel, adc_att
 esp_err_t adc_service_init(void) {
     if (adc_service_mutex == NULL) {
         adc_service_mutex = xSemaphoreCreateMutex(); //In tests may have been already allocated
+        if (!adc_service_mutex)
+            return ESP_ERR_NO_MEM;
         ESP_LOGI(TAG, "ADC service mutex created...");
     }
 

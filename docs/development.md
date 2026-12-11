@@ -21,6 +21,7 @@ idf.py menuconfig
 | **Main Service** | Confirm the broker listen port and discovery port. Kconfig defaults are TCP `1883` and UDP `46789`. The app uses that UDP port directly. Set the main device's role through authenticated BLE. |
 | **Remote MQTT bridge** | Under **Component config**, enable **ESP-MQTT Configurations → Enable MQTT protocol 5.0** and **Enable MQTT over SSL**, and enable **mbedTLS → Enable mbedtls certificate expiry check**. Fresh configurations use `sdkconfig.defaults`. Existing configurations may need these options enabled manually. |
 | **Bluetooth** | Enable NimBLE, Secure Connections and persistent bonding. Disable legacy pairing and Secure Connections debug keys. Fresh configurations use [sdkconfig.defaults](../smart-relay-esp32/sdkconfig.defaults). Verify these options in existing configurations before building. |
+| **Application Rollback** | Enable **Enable app rollback support** (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`). In an existing configuration, use `/` in `idf.py menuconfig` to find the option. Flash the rebuilt bootloader over USB before using this feature on the board. |
 | **Partition Table** | Verify whether the build uses the repository's custom `partitions.csv` and confirm that the selected flash size fits the intended layout. The custom layout contains a factory application and two OTA slots. |
 
 The menu is backed by [main/Kconfig](../smart-relay-esp32/main/Kconfig) and [components/iot_services/Kconfig](../smart-relay-esp32/components/iot_services/Kconfig). The [board profile](projects/firmware/README.md#board-profiles) identifies the selected pinout.
@@ -96,6 +97,37 @@ Use a Wi-Fi-provisioned ESP32-S3 in broker mode, an unloaded relay output, and a
 - Interrupt the WAN. Repeat a read and a write through the embedded broker to verify local operation. Publish a test command to the remote broker while offline and seed a retained command on an unused test slot. Restore the WAN. Verify the bridge comes back, the old commands do not execute, and a fresh remote request works. Clear the retained test message.
 - Save a profile with a wrong CA, a mismatched hostname, or an expired server certificate on the test broker. Verify that TLS rejects each connection while the embedded broker remains available. On a boot without a reachable time source, verify the bridge waits for UTC while the embedded broker works.
 - Replace or disable the profile through BLE while the bridge is active. Verify forwarding stops on the old connection, the new profile connects when valid, and the same local broker remains available throughout.
+
+### OTA first-boot verification
+
+Use the reference ESP32-S3 with unloaded outputs, USB recovery access, and the custom partition table. Keep the access point and MQTT broker unavailable during both runs. Build with `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` and use a full flash to install the rollback-enabled bootloader and a known-good factory image.
+
+On the successful first boot of a pending candidate, expect `OTA image pending verification`, BLE advertising, and `OTA image accepted: ota_0` (or the slot used). Restart again and verify the same slot boots without repeating pending-image verification. The Wi-Fi profile and local broker role should remain readable over BLE.
+
+Repeat with a candidate that fails a required check. For a controlled bench failure, insert `check_startup(ota_pending, "Bench diagnostic failure", ESP_FAIL);` inside the final `if (ota_pending)` block immediately before image confirmation and build the candidate. Expect the named failure and `OTA image rejected. Rolling back`, followed by the previously working slot or factory partition. Verify that BLE is available again on the fallback image.
+
+#### Stage a pending image over USB
+
+The following procedure exercises the bootloader and first-boot checks independently of BLE transfer. From `smart-relay-esp32` in an ESP-IDF 5.5.4 shell, full-flash a known-good build at the start of each trial with `idf.py -p COMx flash`. This initializes OTA metadata and installs the factory fallback. Substitute the bench board's serial port for `COMx`. Build the candidate and write it into slot 0:
+
+```powershell
+idf.py build
+python "$env:IDF_PATH/components/app_update/otatool.py" --port COMx write_ota_partition --slot 0 --input build/smart-relay-esp32.bin
+```
+
+For the factory launcher, remove the failure injection if present and temporarily add this block after the running-partition log in `app_main`:
+
+```cpp
+const auto *candidate = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+esp_ota_img_states_t candidate_state;
+if (partition->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY && candidate &&
+        esp_ota_get_state_partition(candidate, &candidate_state) == ESP_ERR_NOT_FOUND) {
+    ESP_ERROR_CHECK(esp_ota_set_boot_partition(candidate));
+    esp_restart();
+}
+```
+
+Run `idf.py -p COMx app-flash monitor` to build and flash just the factory launcher. It schedules the staged image once through ESP-IDF, which makes the next boot pending. After the trial, remove the temporary launcher and rebuild. Use a full flash of the normal firmware to restore the bench setup.
 
 ### Device maintenance bench verification
 

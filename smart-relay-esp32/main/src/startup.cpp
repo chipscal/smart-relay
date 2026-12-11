@@ -1,12 +1,13 @@
 #include "plugin/startup.h"
 
+#include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #include "iot_services/i2c_bus_service.h"
 
-#if defined(EDGE_BOARD_USES_I2C_ADC)
+#if defined(IOT_BOARD_USES_I2C_ADC)
     #include "iot_services/adc_i2c_service.h"
 #else
     #include "iot_services/adc_service.h"
@@ -23,21 +24,21 @@ namespace clab::plugins {
 
     TaskHandle_t power_opt_task_handle = NULL;
     
-    esp_err_t startup_plugin() {
-        ESP_ERROR_CHECK(clab::iot_services::i2c_bus_init());
+    esp_err_t startup_plugin(bool allow_storage_erase) {
+        ESP_RETURN_ON_ERROR(clab::iot_services::i2c_bus_init(), TAG, "I2C initialization failed");
 
-        #if defined(EDGE_BOARD_USES_I2C_ADC)
-            ESP_ERROR_CHECK(clab::iot_services::adc_i2c_service_init());
+        #if defined(IOT_BOARD_USES_I2C_ADC)
+            ESP_RETURN_ON_ERROR(clab::iot_services::adc_i2c_service_init(), TAG, "I2C ADC initialization failed");
         #else
-            adc_service_init();
+            ESP_RETURN_ON_ERROR(adc_service_init(), TAG, "ADC initialization failed");
         #endif
         ESP_LOGI(TAG, "ADC service intialized...");
         
-        ESP_ERROR_CHECK(clab::iot_services::storage_init());
+        ESP_RETURN_ON_ERROR(clab::iot_services::storage_init(allow_storage_erase), TAG, "NVS initialization failed");
         ESP_LOGI(TAG, "Storage service intialized...");
-        ESP_ERROR_CHECK(clab::iot_services::rtc_init());
+        ESP_RETURN_ON_ERROR(clab::iot_services::rtc_init(), TAG, "RTC initialization failed");
         ESP_LOGI(TAG, "RTC service intialized...");
-        ESP_ERROR_CHECK(clab::iot_services::io_init());
+        ESP_RETURN_ON_ERROR(clab::iot_services::io_init(), TAG, "I/O initialization failed");
         ESP_LOGI(TAG, "I/O service intialized...");
 
         return ESP_OK;
