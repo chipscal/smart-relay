@@ -49,8 +49,9 @@
                                 <Label Text="{Binding End}" />
                                 <Label Text="{Binding Timing}" />
                                 <Label Text="{Binding Outputs}" FontAttributes="Bold" />
+                                <Label Text="Paused" IsVisible="{Binding IsPaused}" FontAttributes="Bold" />
                             </VerticalStackLayout>
-                            <Button Grid.Column="2" Text="Edit" CommandParameter="{Binding .}"
+                            <Button Grid.Column="2" Text="{Binding ActionButtonText}" CommandParameter="{Binding .}"
                                     Clicked="EditProgramClicked" VerticalOptions="Center" />
                         </Grid>
                     </Border>

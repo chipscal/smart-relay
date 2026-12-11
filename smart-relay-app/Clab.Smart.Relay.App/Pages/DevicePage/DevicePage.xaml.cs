@@ -20,6 +20,7 @@ namespace Clab.Smart.Relay.App
         private bool                    _useWideLayout;
         private bool                    _isEditingProperty;
         private bool                    _isOpeningEditor;
+        private bool                    _isChangingAutomation;
 
         private DeviceHeaderView _deviceHeader;
         private Label            _refreshStatus;
@@ -169,7 +170,15 @@ namespace Clab.Smart.Relay.App
             {
                 var program = DeviceProgram.ParseEncoded(property.Value);
                 if (program != null)
-                    yield return new DeviceProgramInfo { Slot = property.Tag, Program = program, StoredValue = property.Value };
+                {
+                    yield return new DeviceProgramInfo
+                    {
+                        Slot        = property.Tag,
+                        Program     = program,
+                        StoredValue = property.Value,
+                        Enabled     = device.GetAutomationEnabled(property.Tag)
+                    };
+                }
             }
         }
 
@@ -205,6 +214,7 @@ namespace Clab.Smart.Relay.App
                     Slot       = property.Tag,
                     Rule       = rule,
                     StoredValue = property.Value,
+                    Enabled     = device.GetAutomationEnabled(property.Tag),
                     Index       = property.Tag - DeviceTags.RULE1 + 1,
                     Action      = HumanInteractions.ConvertTagToHuman(rule.Action.Value),
                     UnaryRules  = rule.Rules.Where(condition => condition.Port.HasValue)
@@ -237,7 +247,8 @@ namespace Clab.Smart.Relay.App
                     return;
 
                 await Task.WhenAll(device.TryQueryProperty(DeviceTags.RULE_LIMITS, cancellationToken),
-                        device.TryQueryProperty(DeviceTags.PROGRAM_LIMITS, cancellationToken));
+                        device.TryQueryProperty(DeviceTags.PROGRAM_LIMITS, cancellationToken),
+                        device.RequestAutomationStateAsync(cancellationToken));
                 var (ruleSlots, _) = device.GetRuleLimits();
                 var programSlots = device.GetProgramSlotCount();
                 var knownTags = device.Properties.Keys.ToHashSet();
@@ -301,14 +312,97 @@ namespace Clab.Smart.Relay.App
             _programList = new ProgramListView();
 
             _ruleList.OnAddRuleClicked = () => OpenRuleEditorAsync(null);
-            _ruleList.OnEditRuleClicked = OpenRuleEditorAsync;
+            _ruleList.OnEditRuleClicked = rule => OpenAutomationActionsAsync($"Rule {rule.Index}", rule.Slot, rule.StoredValue,
+                    [rule.Rule.Action.Value], () => OpenRuleEditorAsync(rule));
             _programList.OnAddProgramClicked = () => OpenProgramEditorAsync(null);
-            _programList.OnEditProgramClicked = OpenProgramEditorAsync;
+            _programList.OnEditProgramClicked = program => OpenAutomationActionsAsync($"Program {program.Index}",
+                    program.Slot, program.StoredValue, program.Program.Outputs, () => OpenProgramEditorAsync(program));
 
             if (_useWideLayout)
                 BuildDesktop();
             else
                 BuildMobile();
+        }
+
+        private async Task OpenAutomationActionsAsync(string title, DeviceTags slot, string storedValue,
+                IEnumerable<DeviceTags> outputs, Func<Task> openEditorAsync)
+        {
+            var device = _device;
+            if (_isChangingAutomation || _isOpeningEditor || _isEditingProperty ||
+                    !_isVisible || device == null || !_appState.CanOpenDevice(device))
+                return;
+
+            var enabled = device.GetAutomationEnabled(slot);
+            if (!enabled.HasValue)
+            {
+                await openEditorAsync();
+                return;
+            }
+
+            var cancellationToken = _deviceWork.Token;
+            _isChangingAutomation = true;
+            try
+            {
+                var toggle = enabled.Value ? "Pause" : "Resume";
+                var action = await DisplayActionSheetAsync(title, "Cancel", "Delete", "Edit", toggle);
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+
+                if (action == "Edit")
+                {
+                    _isChangingAutomation = false;
+                    await openEditorAsync();
+                    return;
+                }
+
+                if (action != toggle && action != "Delete")
+                    return;
+
+                var deleting = action == "Delete";
+                if (deleting && !await DisplayAlertAsync($"Delete {title.ToLowerInvariant()}?",
+                        "This removes the automation from the relay and frees its slot.", "Delete", "Cancel"))
+                    return;
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+
+                var result = await device.ChangeAutomationAsync(slot, storedValue,
+                        deleting ? null : !enabled.Value, cancellationToken);
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+
+                if (result?.Applied != true)
+                {
+                    var message = result?.Status switch
+                    {
+                        "conflict" => "The automation changed on the relay. Review the current entry and try again.",
+                        "rejected" => "The relay rejected the change.",
+                        _          => "The relay did not confirm the change. Check the current state before retrying."
+                    };
+                    await device.RequestAutomationStateAsync(cancellationToken);
+                    await device.TryQueryProperty(slot, cancellationToken);
+                    if (!cancellationToken.IsCancellationRequested)
+                        await DisplayAlertAsync(title, message, "Close");
+                }
+                else if (deleting || enabled.Value)
+                {
+                    var requested = outputs.Where(result.IsRequested).Distinct().Select(HumanInteractions.ConvertTagToHuman).ToArray();
+                    if (requested.Length > 0)
+                    {
+                        var outputNames = string.Join(", ", requested);
+                        await DisplayAlertAsync(title,
+                                $"Another automation or an override is still requesting: {outputNames}.", "Close");
+                    }
+                }
+            }
+            catch (Exception exception)
+            {
+                if (exception is not OperationCanceledException)
+                    Debug.WriteLine($"Automation action failed with {exception.GetType().Name}.");
+            }
+            finally
+            {
+                _isChangingAutomation = false;
+            }
         }
 
         private Task OpenRuleEditorAsync(DeviceRuleInfo existing)
@@ -327,7 +421,8 @@ namespace Clab.Smart.Relay.App
                 Func<Device, DeviceTags, ContentPage> createEditor)
         {
             var device = _device;
-            if (_isOpeningEditor || _isEditingProperty || !_isVisible || device == null || !_appState.CanOpenDevice(device))
+            if (_isOpeningEditor || _isEditingProperty || _isChangingAutomation ||
+                    !_isVisible || device == null || !_appState.CanOpenDevice(device))
                 return;
 
             var isProgram = firstSlot == DeviceTags.PROG1;

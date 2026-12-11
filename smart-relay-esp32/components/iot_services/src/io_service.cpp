@@ -1,5 +1,6 @@
 #include "iot_services/iot_services.h"
 #include "iot_services/io_service.h"
+#include "iot_services/comm_api.h"
 #include "iot_services/storage_service.h"
 
 
@@ -32,6 +33,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "mbedtls/base64.h"
+#include "nvs.h"
 
 
 static const char *TAG = "iot_services::io_service";
@@ -218,18 +220,18 @@ namespace clab::iot_services {
         uint8_t     last_report[io_buffer_report_size];
         size_t      read_bytes = 0;
         result = storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_report", ((char *)&last_report), io_buffer_report_size, &read_bytes);
-        if (result == ESP_OK && read_bytes == io_buffer_report_size) {
+        dev_status_t saved_status(last_report, read_bytes);
+        if (result == ESP_OK && read_bytes == sizeof(last_report) && saved_status.is_valid() &&
+                saved_status.n_latch() == latch_out.size() && saved_status.n_relay() == relay_out.size()) {
             ESP_LOGI(TAG, "Found <<<last_report>>>, trying to deserialize");
 
-            uint8_t last_latch_mask = last_report[4];
             for (int k = 0; k < latch_out.size(); k++) {
-                latch_status[k] = (last_latch_mask & (1 << k)) > 0;
+                latch_status[k] = saved_status.latch_status(k);
                 ESP_LOGI(TAG, "L[%d] last status: %s", k, latch_status[k] ? "true" : "false");
             }
 
-            uint8_t last_relay_mask = last_report[8];
             for (int k = 0; k < relay_out.size(); k++) {
-                relay_status[k] = (last_relay_mask & (1 << k)) > 0;
+                relay_status[k] = saved_status.relay_status(k);
                 ESP_LOGI(TAG, "R[%d] last status: %s", k, relay_status[k] ? "true" : "false");
             }
 
@@ -237,7 +239,7 @@ namespace clab::iot_services {
         }
         // cleaning up
         result = storage_db_remove(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_report");
-        if (result == ESP_OK) {
+        if (result != ESP_OK && result != ESP_ERR_NVS_NOT_FOUND) {
             ESP_LOGW(TAG, "Unable to remove <<<last_report>>>!");
         }
 
@@ -407,6 +409,22 @@ namespace clab::iot_services {
     }
 
 
+    void io_get_output_masks(uint32_t &latches, uint32_t &relays) {
+        static_assert(io_n_latch <= 32 && io_n_relay <= 32);
+        latches = 0;
+        relays = 0;
+        xSemaphoreTake(io_mutex, portMAX_DELAY);
+        for (size_t k = 0; k < latch_out.size(); k++) {
+            if (latch_status[k])
+                latches |= uint32_t{1} << k;
+        }
+        for (size_t k = 0; k < relay_out.size(); k++) {
+            if (relay_status[k])
+                relays |= uint32_t{1} << k;
+        }
+        xSemaphoreGive(io_mutex);
+    }
+
     esp_err_t io_latch_refresh() {
         ESP_LOGI(TAG, "Starting latch status refresh...");
 
@@ -501,29 +519,15 @@ namespace clab::iot_services {
         buffer[7] = 0U;
 
 
-        xSemaphoreTake(io_mutex, portMAX_DELAY);
-
-        // Latch 
-        uint32_t latch = 0;
-        for (int k = 0; k < latch_out.size(); k++) {
-            if (latch_status[k])
-                latch |= (1 << k);
-        }
-        if (!clab::iot_services::is_little_endian())
+        uint32_t latch;
+        uint32_t relay;
+        io_get_output_masks(latch, relay);
+        if (!clab::iot_services::is_little_endian()) {
             latch = clab::iot_services::swap_uint32(latch);
-        memcpy(&(buffer[8]), &latch, sizeof(uint32_t));
-
-        // Relay
-        uint32_t relay = 0;
-        for (int k = 0; k < relay_out.size(); k++) {
-            if (relay_status[k])
-                relay |= (1 << k);
-        }
-        if (!clab::iot_services::is_little_endian())
             relay = clab::iot_services::swap_uint32(relay);
+        }
+        memcpy(&(buffer[8]), &latch, sizeof(uint32_t));
         memcpy(&(buffer[12]), &relay, sizeof(uint32_t));
-
-        xSemaphoreGive(io_mutex);
 
         // Digital inputs
         uint32_t digital = 0;

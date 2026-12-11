@@ -54,16 +54,14 @@
                                     FontSize="{OnIdiom Phone=20, Tablet=24, Desktop=24}"/>
                             </Border>
 
-                            <Label Grid.Column="1"
-                                    Text="{Binding CombinedRule}"
-                                    FontSize="{OnIdiom Phone=17, Tablet=20, Desktop=20}"
-                                    HorizontalOptions="Start"
-                                    VerticalOptions="Center"
-                                    FontAutoScalingEnabled="True"/>
+                            <VerticalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
+                                <Label Text="{Binding CombinedRule}" FontSize="{OnIdiom Phone=17, Tablet=20, Desktop=20}" />
+                                <Label Text="Paused" IsVisible="{Binding IsPaused}" FontAttributes="Bold" />
+                            </VerticalStackLayout>
 
                             <VerticalStackLayout Grid.Column="2" Spacing="6" VerticalOptions="Center">
                                 <Label Text="{Binding Action}" FontAttributes="Bold" HorizontalOptions="Center" />
-                                <Button Text="Edit" CommandParameter="{Binding .}" Clicked="EditRuleClicked" />
+                                <Button Text="{Binding ActionButtonText}" CommandParameter="{Binding .}" Clicked="EditRuleClicked" />
                             </VerticalStackLayout>
                         </Grid>
                     </Border>

@@ -17,7 +17,7 @@ internal enum PropertyQueryResult
 }
 
 
-public class Device(string deviceUID, MQTTClient mqttClient)
+public partial class Device(string deviceUID, MQTTClient mqttClient)
 {
     
     public const string BaseTopicFormat         = "/dev/{0}";
@@ -145,6 +145,9 @@ public class Device(string deviceUID, MQTTClient mqttClient)
 
         var ackTopic = string.Format(CmdAckTopicFormat, DeviceUID, "+", "#");
         await _mqttClient.SubscribeAsync(ackTopic, OnCommandResponseAsync);
+
+        await _mqttClient.SubscribeAsync($"/dev/{DeviceUID}/automation/state", OnAutomationStateReceivedAsync);
+        await _mqttClient.SubscribeAsync($"/dev/{DeviceUID}/prop/+/lifecycle", OnAutomationResultReceivedAsync);
     }
 
     private Task OnPropertyValueReceivedAsync(string topic, ArraySegment<byte> payload)

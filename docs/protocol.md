@@ -48,7 +48,7 @@ Periodic telemetry and output-change telemetry use the same frame on `/dev/{uid}
 | From byte 24 | `uint16` readings in channel order, grouped by current (µA), voltage (mV), pulse count, and temperature (hundredths of a kelvin). Group lengths come from the header counts. |
 | After the readings | Model name bytes, including the terminating NUL. |
 
-`MAIN_LOOP_INTERVAL_MILLIS` controls periodic publishing. The control task can also publish after a change to the latch or relay outputs, using `CONTROL_SEND_STATUS_MAX_EVERY_LOOPS` as a rate limit. Both paths include the timestamp field, I/O report, and model name. On a zero timestamp, the app uses receipt time for the readings and reports that it is waiting for the relay clock in the program editor.
+`MAIN_LOOP_INTERVAL_MILLIS` controls periodic publishing. The control task also publishes in the cycle where it detects a relay or latch output change. Changes in the same cycle share one frame. If publishing fails, the task retries on the next cycle with the latest output state. Both paths include the timestamp field, I/O report, and model name. On a zero timestamp, the app uses receipt time for the readings and reports that it is waiting for the relay clock in the program editor.
 
 The payload layout comes from [the shared publisher](../smart-relay-esp32/main/src/comm.cpp), [the I/O report writer](../smart-relay-esp32/components/iot_services/src/io_service.cpp), and [the app decoder](../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs).
 
@@ -85,3 +85,21 @@ The app checks the program slot before publishing to `/desired`. The firmware ac
 Program records contain `{start,end,duration,idle}[outputs]`. Start and end are UTC Unix timestamps. Duration and idle are in seconds. The program can request outputs from start inclusive to end exclusive. It first requests its outputs at start and stops at start plus duration, or at end if end comes first. With zero idle it runs once. With positive idle the cycle repeats every duration plus idle seconds measured from start. The first idle second is exactly at the duration boundary of each cycle. Zero duration never requests an output. I/O delays, rule requests, and overrides still affect the physical output.
 
 The app edits and displays start and end in the current local time zone and converts those times to UTC for the wire. It rejects a newly selected local time that is skipped or occurs twice during a clock change. An unchanged saved time keeps its original UTC timestamp, including seconds.
+
+### Automation lifecycle
+
+Lifecycle commands accept only supported `ruleN` and `progN` aliases for the addressed relay. Publish requests without the retain flag. The firmware ignores retained operation replays.
+
+| Topic | Payload |
+| --- | --- |
+| `/dev/{uid}/automation/query` | Empty request to discover support and read current slot state. |
+| `/dev/{uid}/automation/state` | Base64-encoded four little-endian `uint32` masks in order. Occupied rules, occupied programs, paused rules, paused programs. Bit 0 represents slot 0. The relay publishes this on query and after successful changes. |
+| `/dev/{uid}/prop/{alias}/enabled` | ASCII `0` to pause or `1` to resume. An app can append `\|{token}\|{expected}` to correlate the response and compare the stored value before applying the change. |
+| `/dev/{uid}/prop/{alias}/delete` | Empty payload, or ASCII `{token}\|{expected}` for a correlated, conditional delete. |
+| `/dev/{uid}/prop/{alias}/lifecycle` | ASCII `{token}\|{status}\|{relayMask}\|{latchMask}`. The status is `ok`, `conflict`, or `rejected`. On success, the two eight-digit hexadecimal masks report outputs currently requested by automations or overrides. |
+
+Use a 32-character lowercase hexadecimal request token. The expected value is the exact Base64 property value previously reported on `/value`. A changed definition produces `conflict`. For an uncorrelated command, the response token is empty. The app enables the lifecycle actions after receiving a supported state frame.
+
+Pausing preserves the definition and slot across reboot. Editing a paused entry preserves its paused state. The relay records the definition and enabled state in the same NVS entry. Existing unmarked records load as enabled, and the `/desired` and `/value` encodings stay compatible. Resume resets rule evaluations and uses fresh telemetry. Programs evaluate their existing UTC schedule at the current time without replaying elapsed intervals.
+
+Delete erases the persistent slot, clears its live definition and cached evaluations, and withdraws its output requests. Deleting a valid, already empty slot succeeds. A subsequent property query for the slot returns the usual vacant-slot NACK. The same operations never modify other properties, and existing output delays continue to govern physical switching.

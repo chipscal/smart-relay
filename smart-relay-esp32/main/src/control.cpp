@@ -29,11 +29,6 @@
 
 static const char *TAG = "plugins::control";
 
-// Defined in ctrl_service.cpp
-namespace clab::iot_services {
-    extern void ctrl_copy_des_status(des_status_t &from, des_status_t &to);
-}
-
 namespace clab::plugins {
 
     static constexpr std::string_view rule_prefix = "rule";
@@ -41,6 +36,8 @@ namespace clab::plugins {
     static constexpr std::string_view program_prefix = "prog";
     static constexpr std::string_view program_limits_alias = "program_limits";
     static constexpr size_t program_max_slots = 32;
+    static constexpr size_t automation_record_capacity =
+            std::max(clab::iot_services::RULE_BASE64_MAX_SIZE, clab::iot_services::PROGRAM_BASE64_MAX_SIZE) + 1;
 
     static_assert(CONFIG_IOT_CRULE_MAX > 0 && CONFIG_IOT_CRULE_MAX <= clab::iot_services::RULE_MAX_SLOTS);
     static_assert(CONFIG_IOT_CRULE_SIZE > 0 && CONFIG_IOT_CRULE_SIZE <= clab::iot_services::RULE_MAX_CONDITIONS);
@@ -56,21 +53,14 @@ namespace clab::plugins {
     }
 
     TaskHandle_t    control_task_handle             = NULL;
-    uint32_t        control_task_loop_cnt           = 0;
-    uint32_t        control_latest_telem_loop_cnt   = 0;
+    clab::iot_services::des_status_t overrides;
 
-
-    // clab::iot_services::dev_status_t                                       status;
-
-    clab::iot_services::des_status_t                                       overrides;
-
-    
-    clab::iot_services::des_status_t                                       latest_o;
-    
     SemaphoreHandle_t                                                      control_mutex = NULL;
     
     
     static void on_property_update(const char *topic, const char *payload, size_t payload_size);
+    static void on_automation_operation(const char *topic, const char *payload, size_t payload_size);
+    static void on_automation_query(const char *topic, const char *payload, size_t payload_size);
     static void on_cmd_received(const char *topic, const char *payload, size_t payload_size);
     static void on_telem_received(const char *topic, const char *payload, size_t payload_size);
     
@@ -78,54 +68,48 @@ namespace clab::plugins {
 
 
     void control_task(void *params) {
-
-        uint8_t buffer[clab::iot_services::alligned_big_enough(clab::iot_services::io_buffer_report_size + 2)];
-        memset(&latest_o, 0, sizeof(clab::iot_services::des_status_t));
+        uint8_t buffer[clab::iot_services::alligned_big_enough(clab::iot_services::io_buffer_report_size + 2)] = {};
         clab::iot_services::dev_status_t actual_status(buffer, sizeof(buffer));
+        uint32_t previous_latches;
+        uint32_t previous_relays;
+        clab::iot_services::io_get_output_masks(previous_latches, previous_relays);
+        bool telemetry_pending = false;
 
         while (true) {
             vTaskDelay(pdMS_TO_TICKS(CONFIG_CONTROL_LOOP_INTERVAL_MILLIS));
 
-            esp_err_t result;
             const uint32_t program_ts = network_time_is_synchronized() ? clab::iot_services::rtc_get_utc() : 0;
             const auto uptime = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
 
-            // status update
-            control_task_loop_cnt++;
-            result = clab::iot_services::io_buffer_report(buffer, sizeof(buffer), true);
+            auto result = clab::iot_services::io_buffer_report(buffer, sizeof(buffer), true);
             if (result != ESP_OK) {
-                ESP_LOGE(TAG, "Error during full status report!");
-                //TODO: what to do?
+                ESP_LOGE(TAG, "Cannot read control input status: %s", esp_err_to_name(result));
+            } else {
+                result = clab::iot_services::ctrl_loop(program_ts, uptime, actual_status, overrides);
+                if (result != ESP_OK)
+                    ESP_LOGE(TAG, "Error during control loop: %s", esp_err_to_name(result));
             }
 
+            uint32_t latches;
+            uint32_t relays;
+            clab::iot_services::io_get_output_masks(latches, relays);
+            telemetry_pending |= latches != previous_latches || relays != previous_relays;
+            previous_latches = latches;
+            previous_relays = relays;
 
-            clab::iot_services::des_status_t tmp_latest_o;
-            clab::iot_services::ctrl_copy_des_status(latest_o, tmp_latest_o);
-
-
-            result = clab::iot_services::ctrl_loop(program_ts, uptime, actual_status, overrides, &tmp_latest_o);
-            if (result != ESP_OK) {
-                ESP_LOGE(TAG, "Error during ctrl loop!");
-                //TODO: what to do?
-            }
-
-            if (control_task_loop_cnt - control_latest_telem_loop_cnt > CONFIG_CONTROL_SEND_STATUS_MAX_EVERY_LOOPS &&
-                    (tmp_latest_o.latch_mask != latest_o.latch_mask || tmp_latest_o.relay_mask != latest_o.relay_mask)) {
-
-                ESP_LOGI(TAG, "Sending telemetry after an output change");
+            if (telemetry_pending) {
                 result = clab::plugins::comm_pub_telemetry();
                 if (result != ESP_OK) {
                     ESP_LOGE(TAG, "Cannot publish output-change telemetry: %s", esp_err_to_name(result));
+                } else {
+                    ESP_LOGI(TAG, "Published telemetry after an output change");
+                    telemetry_pending = false;
                 }
-                control_latest_telem_loop_cnt = control_task_loop_cnt;
             }
-
-            clab::iot_services::ctrl_copy_des_status(tmp_latest_o, latest_o);
-            
             ESP_LOGD(TAG, "Control loop done...");
         }
     }
-    
+
     esp_err_t control_plugin() {
         constexpr unsigned int buffer_needs[] = {
                 clab::iot_services::io_buffer_report_size,
@@ -152,6 +136,13 @@ namespace clab::plugins {
         char topic_buffer[64];
         sprintf(topic_buffer, "/dev/%s/prop/+/desired", clab::plugins::comm_get_device_uid());
         ESP_ERROR_CHECK(comm_sub_message(topic_buffer, on_property_update));
+
+        sprintf(topic_buffer, "/dev/%s/prop/+/enabled", comm_get_device_uid());
+        ESP_ERROR_CHECK(comm_sub_message(topic_buffer, on_automation_operation));
+        sprintf(topic_buffer, "/dev/%s/prop/+/delete", comm_get_device_uid());
+        ESP_ERROR_CHECK(comm_sub_message(topic_buffer, on_automation_operation));
+        sprintf(topic_buffer, "/dev/%s/automation/query", comm_get_device_uid());
+        ESP_ERROR_CHECK(comm_sub_message(topic_buffer, on_automation_query));
 
         sprintf(topic_buffer, "/dev/%s/cmd/+/exec", clab::plugins::comm_get_device_uid());
         ESP_ERROR_CHECK(comm_sub_message(topic_buffer, on_cmd_received));
@@ -207,7 +198,6 @@ namespace clab::plugins {
             
         }
 
-        control_task_loop_cnt = 0;
         auto task_result = xTaskCreate(control_task, "control", 4096, NULL, tskIDLE_PRIORITY, &control_task_handle); 
         if (task_result != pdPASS ) {
             ESP_LOGE(TAG, "Error occurred during send task creation...");
@@ -228,15 +218,172 @@ namespace clab::plugins {
             
             auto topic_delim = std::find(topic_iter, topic.end(), '/');
             auto topic_sub = std::string_view(topic_iter, topic_delim);
-            topic_iter = topic_delim + 1;
-
             if (position == 0)
                 return std::string(topic_sub);
-            
+            if (topic_delim == topic.end())
+                break;
+
+            topic_iter = topic_delim + 1;
             position--;
         }
 
         return "";
+    }
+
+    static bool is_paused_record(const char *record, size_t size) {
+        return size > 0 && record[0] == clab::iot_services::automation_paused_prefix;
+    }
+
+    static esp_err_t save_automation(const char *alias, std::string_view value, bool paused) {
+        if (value.empty() || value.size() >= automation_record_capacity)
+            return ESP_ERR_INVALID_SIZE;
+
+        char record[automation_record_capacity];
+        record[0] = clab::iot_services::automation_paused_prefix;
+        memcpy(record + 1, value.data(), value.size());
+        return clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, alias,
+                record + (paused ? 0 : 1), value.size() + (paused ? 1 : 0));
+    }
+
+    static esp_err_t replace_automation(const char *alias, std::string_view value, bool &enabled) {
+        char record[automation_record_capacity];
+        size_t size = 0;
+        const auto result = clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE,
+                alias, record, sizeof(record), &size);
+        if (result != ESP_OK && result != ESP_ERR_NVS_NOT_FOUND)
+            return result;
+
+        enabled = result != ESP_OK || !is_paused_record(record, size);
+        return save_automation(alias, value, !enabled);
+    }
+
+    static size_t encode_automation_state(uint8_t *buffer, size_t capacity) {
+        const auto state = clab::iot_services::ctrl_get_automation_state();
+        const uint32_t masks[] = {state.occupied_rules, state.occupied_programs, state.paused_rules, state.paused_programs};
+        uint8_t bytes[sizeof(masks)];
+        for (size_t k = 0; k < std::size(masks); k++) {
+            for (size_t j = 0; j < sizeof(uint32_t); j++)
+                bytes[k * sizeof(uint32_t) + j] = static_cast<uint8_t>(masks[k] >> (8 * j));
+        }
+
+        size_t size = 0;
+        return mbedtls_base64_encode(buffer, capacity, &size, bytes, sizeof(bytes)) == 0 ? size : 0;
+    }
+
+    static void publish_automation_state() {
+        uint8_t buffer[32];
+        const auto size = encode_automation_state(buffer, sizeof(buffer));
+        char topic[64];
+        snprintf(topic, sizeof(topic), "/dev/%s/automation/state", comm_get_device_uid());
+        if (size == 0 || comm_pub_message(topic, buffer, size) != ESP_OK)
+            ESP_LOGW(TAG, "Cannot publish automation state");
+    }
+
+    static void on_automation_query(const char *topic, const char *payload, size_t payload_size) {
+        char expected_topic[64];
+        snprintf(expected_topic, sizeof(expected_topic), "/dev/%s/automation/query", comm_get_device_uid());
+        if (strcmp(topic, expected_topic) == 0)
+            publish_automation_state();
+    }
+
+    static void on_automation_operation(const char *topic, const char *payload, size_t payload_size) {
+        const auto alias = extract_from_topic(topic, 4);
+        const auto operation = extract_from_topic(topic, 5);
+        const auto deleting = operation == "delete";
+        const auto valid_topic = "/dev/" + std::string(comm_get_device_uid()) + "/prop/" + alias + "/" + operation;
+        if ((!deleting && operation != "enabled") || valid_topic != topic)
+            return;
+
+        std::string_view request = payload_size != 0 ? std::string_view(payload, payload_size) : std::string_view{};
+        bool enable = false;
+        if (!deleting) {
+            if (request.empty() || (request.front() != '0' && request.front() != '1'))
+                return;
+            enable = request.front() == '1';
+            request.remove_prefix(1);
+            if (!request.empty()) {
+                if (request.front() != '|')
+                    return;
+                request.remove_prefix(1);
+                if (request.empty())
+                    return;
+            }
+        }
+
+        std::string_view token = "";
+        std::string_view expected;
+        if (!request.empty()) {
+            const auto separator = request.find('|');
+            if (separator != 32 || request.size() <= separator + 1)
+                return;
+            token = request.substr(0, separator);
+            if (token.find_first_not_of("0123456789abcdef") != token.npos)
+                return;
+            expected = request.substr(separator + 1);
+        }
+
+        // Validate the slot before using the alias as an NVS key or changing control state.
+        const bool is_rule = std::string_view(alias).starts_with(rule_prefix);
+        size_t slot = 0;
+        const auto valid_slot = is_rule
+                ? try_get_slot(std::string_view(alias).substr(rule_prefix.size()), CONFIG_IOT_CRULE_MAX, slot)
+                : std::string_view(alias).starts_with(program_prefix) &&
+                        try_get_slot(std::string_view(alias).substr(program_prefix.size()), CONFIG_IOT_PROGRAM_MAX, slot);
+        const char *response = "rejected";
+        clab::iot_services::des_status_t requests = {};
+        if (valid_slot) {
+            char record[automation_record_capacity];
+            size_t size = 0;
+            auto result = clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE,
+                    alias.c_str(), record, sizeof(record), &size);
+            const bool exists = result == ESP_OK;
+            const bool paused = exists && is_paused_record(record, size);
+            const std::string_view value = exists ? std::string_view(record + (paused ? 1 : 0),
+                    size - (paused ? 1 : 0)) : std::string_view{};
+
+            if (exists && !expected.empty() && expected != value) {
+                response = "conflict";
+            } else if (exists || (deleting && result == ESP_ERR_NVS_NOT_FOUND)) {
+                if (deleting) {
+                    if (exists)
+                        result = clab::iot_services::storage_db_remove(CONFIG_IOT_IO_STORAGE_NAMESPACE, alias.c_str());
+
+                    if (result == ESP_OK || result == ESP_ERR_NVS_NOT_FOUND) {
+                        if (is_rule) {
+                            clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE> empty_rule;
+                            result = clab::iot_services::ctrl_rule_set(slot, empty_rule);
+                        } else {
+                            result = clab::iot_services::ctrl_program_set(slot, {});
+                        }
+                    }
+                } else {
+                    if (paused == enable)
+                        result = save_automation(alias.c_str(), value, !enable);
+                    if (result == ESP_OK)
+                        clab::iot_services::ctrl_set_automation_enabled(is_rule, slot, enable);
+                }
+
+                if (result == ESP_OK) {
+                    response = "ok";
+                    const auto utc = network_time_is_synchronized() ? clab::iot_services::rtc_get_utc() : 0;
+                    requests = clab::iot_services::ctrl_get_output_requests(utc, overrides);
+                    publish_automation_state();
+                }
+            }
+        }
+
+        if (!valid_slot && token.empty())
+            return;
+        char result_topic[96];
+        const auto topic_size = snprintf(result_topic, sizeof(result_topic), "/dev/%s/prop/%s/lifecycle",
+                comm_get_device_uid(), alias.c_str());
+        if (topic_size < 0 || static_cast<size_t>(topic_size) >= sizeof(result_topic))
+            return;
+        char reply[64];
+        const auto size = snprintf(reply, sizeof(reply), "%.*s|%s|%08lx|%08lx", static_cast<int>(token.size()), token.data(),
+                response, static_cast<unsigned long>(requests.relay_mask), static_cast<unsigned long>(requests.latch_mask));
+        if (comm_pub_message(result_topic, reinterpret_cast<const uint8_t *>(reply), size) != ESP_OK)
+            ESP_LOGW(TAG, "Cannot publish automation operation result");
     }
 
     static void on_property_update(const char *topic, const char *payload, size_t payload_size) {
@@ -372,14 +519,14 @@ namespace clab::plugins {
             }
 
             // Validate and persist the replacement before changing the active rule.
-            result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE,
-                    alias_string.c_str(), payload, payload_size);
+            bool enabled;
+            result = replace_automation(alias_string.c_str(), std::string_view(payload, payload_size), enabled);
             if (result != ESP_OK) {
                 ESP_LOGE(TAG, "Unable to save rule: %s", esp_err_to_name(result));
                 return;
             }
 
-            result = clab::iot_services::ctrl_rule_set(idx, received_rule);
+            result = clab::iot_services::ctrl_rule_set(idx, received_rule, enabled);
             if (result != ESP_OK) {
                 ESP_LOGE(TAG, "Unable to apply stored rule: %s", esp_err_to_name(result));
                 return;
@@ -405,14 +552,14 @@ namespace clab::plugins {
                 return;
             }
 
-            result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE,
-                    alias_string.c_str(), payload, payload_size);
+            bool enabled;
+            result = replace_automation(alias_string.c_str(), std::string_view(payload, payload_size), enabled);
             if (result != ESP_OK) {
                 ESP_LOGE(TAG, "Unable to save program: %s", esp_err_to_name(result));
                 return;
             }
 
-            result = clab::iot_services::ctrl_program_set(idx, program);
+            result = clab::iot_services::ctrl_program_set(idx, program, enabled);
             if (result != ESP_OK) {
                 ESP_LOGE(TAG, "Unable to apply stored program: %s", esp_err_to_name(result));
                 return;
@@ -431,6 +578,8 @@ namespace clab::plugins {
         }
 
         if (prop_is_ok) {
+            if (alias_string.starts_with(rule_prefix) || alias_string.starts_with(program_prefix))
+                publish_automation_state();
             // Send notify
             sprintf(topic_buffer, "/dev/%s/prop/%s/value", clab::plugins::comm_get_device_uid(), alias_string.c_str());
             result = comm_pub_message(topic_buffer, (const uint8_t *)payload, payload_size);
@@ -535,6 +684,11 @@ namespace clab::plugins {
                         return;
                     }
                     property_found = result == ESP_OK;
+                    if (property_found && (alias.starts_with(rule_prefix) || alias.starts_with(program_prefix)) &&
+                            is_paused_record(reinterpret_cast<const char *>(property_buffer), out_size)) {
+                        --out_size;
+                        memmove(property_buffer, property_buffer + 1, out_size);
+                    }
                 }
             }
 
