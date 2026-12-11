@@ -77,6 +77,25 @@ To verify the telemetry format, capture a periodic message on `/dev/{uid}/telem`
 
 If the app sees the broker but lists no devices, check the device's MQTT connection and telemetry log. If it sees no brokers, check the DIP switch role, IPv4 broadcast reachability, and UDP port agreement. See the [device protocol](protocol.md) for what the app expects on the network.
 
+## Firmware boot smoke test
+
+[`pytest_smart_relay.py`](../smart-relay-esp32/pytest_smart_relay.py) observes the normal Smart Relay firmware over serial. Use one Smart Relay WiFi R1 rev. 0.1 with an ESP32-S3, its programmable serial connection, normal info-level boot logs, and disconnected output loads. Close any serial monitor that has the port open. The test works with or without a saved Wi-Fi profile and needs no broker, BLE scanner, or second board.
+
+From the repository root in an ESP-IDF 5.5.4 shell, build and flash the firmware. Replace `COMx` with the board's serial port. Set up the Python environment once, then use [`test_boot.ps1`](../smart-relay-esp32/test_boot.ps1) to rerun the smoke test against the flashed image.
+
+```powershell
+Set-Location .\smart-relay-esp32
+idf.py build
+idf.py -p COMx flash
+python -m venv ..\local\firmware-smoke-venv
+& ..\local\firmware-smoke-venv\Scripts\python.exe -m pip install pytest-embedded-serial-esp
+.\test_boot.ps1 -Port COMx
+```
+
+The [ESP serial fixture](https://docs.espressif.com/projects/pytest-embedded/en/latest/concepts/services.html) resets the board. Expect pytest to report one passing test after it sees the application start, the I/O service finish initialization, and `BLE Wi-Fi setup advertising started` in the same boot. That last line confirms that the BLE stack accepted the advertising request. Use the app's BLE scan when you need to verify reception over the air.
+
+A panic, restart, or BLE initialization error before advertising fails the test. A missing checkpoint times out after the 15-second boot budget. To verify the failure path, use a temporary bench-only build with `ESP_ERROR_CHECK(ESP_FAIL);` inserted immediately before the `nimble_port_init()` call in `main/src/main.cpp`. Flash that build, run the same pytest command, and expect `FAILED` with `ESP_ERROR_CHECK failed`. Remove the injected failure and rebuild and flash the normal image after the check.
+
 ## Firmware component tests
 
 [`smart-relay-esp32/test/`](../smart-relay-esp32/test/) is a separate ESP-IDF Unity test application. Its interactive menu runs tests from [`components/iot_services/test/`](../smart-relay-esp32/components/iot_services/test/), covering ADC, RTC, I/O, storage, Wi-Fi, and the firmware communication API. Some tests exercise real hardware or Wi-Fi. Select only the cases for your bench setup.
@@ -90,4 +109,4 @@ idf.py -T iot_services menuconfig
 idf.py -T iot_services build
 ```
 
-Flashing the test project installs the Unity test application. On a board reserved for these tests, use `idf.py -T iot_services -p COMx flash monitor` and select the required cases from the UART menu. The root `pytest_hello_world.py` still checks the ESP-IDF example output. The MAUI solution currently contains the app project and no automated test project.
+Flashing the test project installs the Unity test application. On a board reserved for these tests, use `idf.py -T iot_services -p COMx flash monitor` and select the required cases from the UART menu. The MAUI solution currently contains the app project and no automated test project.
