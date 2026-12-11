@@ -18,7 +18,8 @@ idf.py menuconfig
 | Area | Verify in `menuconfig` |
 | --- | --- |
 | **IoT Service** | Select **Smart Relay WiFi R1** and set **Board hardware revision** to `1` for rev. 0.1. Enter the network name and password on the app's **Wi-Fi setup** page after flashing. |
-| **Main Service** | Confirm the broker listen port, discovery port, and digital input used by the DIP switch. Kconfig defaults are TCP `1883` and UDP `46789`. The app uses that UDP port directly. |
+| **Main Service** | Confirm the broker listen port and discovery port. Kconfig defaults are TCP `1883` and UDP `46789`. The app uses that UDP port directly. Set the main device's role through authenticated BLE. |
+| **Remote MQTT bridge** | Under **Component config**, enable **ESP-MQTT Configurations → Enable MQTT protocol 5.0** and **Enable MQTT over SSL**, and enable **mbedTLS → Enable mbedtls certificate expiry check**. Fresh configurations use `sdkconfig.defaults`. Existing configurations may need these options enabled manually. |
 | **Bluetooth** | Enable NimBLE, Secure Connections and persistent bonding. Disable legacy pairing and Secure Connections debug keys. Fresh configurations use [sdkconfig.defaults](../smart-relay-esp32/sdkconfig.defaults). Verify these options in existing configurations before building. |
 | **Partition Table** | Verify whether the build uses the repository's custom `partitions.csv` and confirm that the selected flash size fits the intended layout. The custom layout contains a factory application and two OTA slots. |
 
@@ -62,7 +63,7 @@ For a migration smoke check, launch the app on both platforms, confirm the Shell
 | Scan again after the first setup | The same UID appears and the app can show the device PIN it saved. A second client needs that PIN. Test that the initial PIN and the initial bond no longer grant Wi-Fi or OTA writes. |
 | Submit an unavailable network or incorrect password | The board reports connection failure and keeps the previous profile. A board without a saved profile returns to BLE-only mode. Repeat after reboot. |
 | Submit a different working network while the board is online | The board confirms the save, restarts and uses the new network. The same saved Bluetooth PIN continues to work. |
-| Boot the main device with its DIP switch in broker mode | Serial logs show Wi-Fi startup, the discovery responder, and the embedded broker. |
+| Save broker role through the [MQTT setup characteristic](protocol.md#mqtt-setup-over-ble), then restart the main device | Serial logs show the broker role, Wi-Fi startup, the discovery responder, and the embedded broker. |
 | Scan from the app on the same network | The main device appears with an advertised address and port. |
 | Select the broker and open **Devices** | The device list receives the main device UID after the app sees its MQTT traffic. By default periodic telemetry uses a 60-second interval. |
 | Open the device and inspect its status | The app has an incoming telemetry sample to display. Compare the reported inputs, output state, and revisions with the bench device. |
@@ -75,7 +76,26 @@ To verify that the client uses the advertised port, set `MAIN_MQTT_BROKER_LISTEN
 
 To verify the telemetry format, capture a periodic message on `/dev/{uid}/telem`. After the control-loop rate limit allows another output-change report, change an output on the bench and capture the message logged as `Sending telemetry after an output change`. Base64-decode both payloads and compare the timestamp, I/O fields, and NUL-terminated model name using the [telemetry layout](protocol.md#telemetry-payload). Confirm that the app shows the new output state. When a second board is available, check that it can evaluate a rule against either frame.
 
-If the app sees the broker but lists no devices, check the device's MQTT connection and telemetry log. If it sees no brokers, check the DIP switch role, IPv4 broadcast reachability, and UDP port agreement. See the [device protocol](protocol.md) for what the app expects on the network.
+If the app sees the broker but lists no devices, check the device's MQTT connection and telemetry log. If it sees no brokers, read the local MQTT role over BLE and check IPv4 broadcast reachability and UDP port agreement. See the [device protocol](protocol.md) for what the app expects on the network.
+
+For a role change on a Wi-Fi-provisioned bench board, pair using its device-specific PIN, write hex `00 00 01 04` with response to the MQTT setup characteristic, then read status until it reports saved. Restart and expect hex `01 00 01 01 00` on a board without a remote profile. The embedded broker should be discoverable. Repeat with `00 00 01 03` and restart. Expect `01 00 00 00 00` and client discovery instead. Verify a write on an unauthenticated connection requests pairing or is rejected before storing the role.
+
+In the Windows or Android app, use [MQTT setup](projects/app/README.md#mqtt-setup-over-ble) to save the broker role and each remote authentication mode. Confirm that the saved role changes immediately, the active role changes after restart, and the remote mode survives restart. Use a test certificate ZIP with a mismatched client key and confirm that the previous profile remains saved. Use **Disable remote profile** and check that the board is still discoverable as a local broker.
+
+On an unloaded bench relay, choose **Restart relay**, then **Cancel**. The serial monitor should show no restart. Repeat and confirm. Expect the app to report that the relay accepted the restart and the serial monitor to show `Managed restart requested over BLE` followed by boot. Scan and read MQTT settings again. The active role should match the saved role and the remote authentication mode should be unchanged. Repeat while the LAN broker is unavailable to verify that BLE restart does not depend on MQTT.
+
+If MQTT setup is missing from Bluetooth discovery after a firmware update, check the serial boot log for `BLE MQTT setup characteristic ready`. On Windows, retry after reconnecting to let an existing bond receive the GATT service change. If it is still missing, remove the relay under Windows Bluetooth settings and scan again using the saved device-specific PIN.
+
+With broker mode selected, upload a TLS profile using the frame layout in the [protocol reference](protocol.md#mqtt-setup-over-ble). Check that the reported authentication mode survives a restart. Repeat with both authentication modes, a mismatched client key, and a disconnected partial write. Expect the two valid profiles to save and the invalid or incomplete writes to preserve the last saved mode. Write hex `00 00 01 00` and restart. Expect the remote mode to be disabled and the local broker to remain discoverable.
+
+### Remote bridge bench verification
+
+Use a Wi-Fi-provisioned ESP32-S3 in broker mode, an unloaded relay output, and a bench Mosquitto MQTT 5 TLS listener. Install the broker certificate and key from Admin and allow the two accounts to use the [bridge topic filters](protocol.md#remote-mqtt-forwarding). Verify MQTT usernames and passwords and client certificate authentication on their respective listeners. For each profile, wait for `MQTT forwarding active` in the serial log and connect the app to the remote broker.
+
+- Observe telemetry on the remote Devices page. Read a device property, write a test value, then pause or resume a test rule. Expect the local device to receive each request and the remote app to receive its corresponding value or acknowledgment. Observe both brokers and confirm one delivery per live command and no forwarding of unrelated topics.
+- Interrupt the WAN. Repeat a read and a write through the embedded broker to verify local operation. Publish a test command to the remote broker while offline and seed a retained command on an unused test slot. Restore the WAN. Verify the bridge comes back, the old commands do not execute, and a fresh remote request works. Clear the retained test message.
+- Save a profile with a wrong CA, a mismatched hostname, or an expired server certificate on the test broker. Verify that TLS rejects each connection while the embedded broker remains available. On a boot without a reachable time source, verify the bridge waits for UTC while the embedded broker works.
+- Replace or disable the profile through BLE while the bridge is active. Verify forwarding stops on the old connection, the new profile connects when valid, and the same local broker remains available throughout.
 
 ## Firmware boot smoke test
 

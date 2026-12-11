@@ -91,7 +91,7 @@ namespace clab::plugins {
         return ESP_OK;
     }
 
-    static bool compare_with_wildcards(std::string_view filter, std::string_view topic) {
+    bool comm_topic_matches(std::string_view filter, std::string_view topic) {
         while (true) {
             const auto filter_separator = filter.find('/');
             const auto topic_separator = topic.find('/');
@@ -158,7 +158,7 @@ namespace clab::plugins {
 
             for (auto callback_kv : comm_callbacks) {
                 ESP_LOGI(TAG, "Comparing with: %s", callback_kv.first.c_str());
-                if (compare_with_wildcards(callback_kv.first, topic)) {
+                if (comm_topic_matches(callback_kv.first, topic)) {
                     ESP_LOGI(TAG, "Found!");
                     callback_kv.second(topic.c_str(), event->data, event->data_len);
                     break;

@@ -103,3 +103,44 @@ Use a 32-character lowercase hexadecimal request token. The expected value is th
 Pausing preserves the definition and slot across reboot. Editing a paused entry preserves its paused state. The relay records the definition and enabled state in the same NVS entry. Existing unmarked records load as enabled, and the `/desired` and `/value` encodings stay compatible. Resume resets rule evaluations and uses fresh telemetry. Programs evaluate their existing UTC schedule at the current time without replaying elapsed intervals.
 
 Delete erases the persistent slot, clears its live definition and cached evaluations, and withdraws its output requests. Deleting a valid, already empty slot succeeds. A subsequent property query for the slot returns the usual vacant-slot NACK. The same operations never modify other properties, and existing output delays continue to govern physical switching.
+## MQTT setup over BLE
+
+The Wi-Fi provisioning service `fc5820b0-0d4a-4873-9022-1de995f67110` exposes MQTT setup at `fc5820b0-0d4a-4873-9022-1de995f67114`. Reads and writes require an authenticated, encrypted 128-bit BLE connection after initial Wi-Fi provisioning and PIN rotation.
+
+Use writes with response. Each write contains a two-byte little-endian offset followed by 1–18 bytes from the frame. Start at offset zero and increase the offset by the number of frame bytes sent. A new offset-zero write replaces an unfinished upload. Disconnecting discards unfinished uploads.
+
+Every frame starts with version byte `1` and an operation byte.
+
+| Operation | Value | Frame data following the operation |
+| --- | --- | --- |
+| Disable remote profile | `0` | None |
+| Save remote profile with MQTT credentials | `1` | TLS profile with username and password |
+| Save remote profile with a client certificate | `2` | TLS profile with client certificate and private key |
+| Save local client role | `3` | None |
+| Save local broker role | `4` | None |
+| Request a managed restart | `5` | None |
+
+A TLS profile has five little-endian 16-bit integers in order. These are the nonzero TCP port and the byte lengths of the host, CA certificate, identity, and secret. Then append those four fields in the same order, each followed by a NUL byte excluded from its length. Embedded NUL bytes are invalid. The host is an ASCII DNS name or IP literal, up to 253 bytes. The CA certificate, client certificate, and unencrypted private key are PEM, up to 2,048 bytes each. A username and password are each limited to 255 bytes. TLS profiles can be saved once the local broker role has been selected, including before the restart that activates it.
+
+Read status after each complete frame. The response has five bytes in order.
+
+| Byte | Meaning |
+| --- | --- |
+| 0 | Version `1` |
+| 1 | `0` ready, `1` receiving, `2` applying, `3` saved, `4` invalid, `5` resource/storage failure, or `6` restart accepted |
+| 2 | Saved local role, `0` client or `1` broker |
+| 3 | Local role loaded at boot, `0` client or `1` broker |
+| 4 | Saved remote authentication mode, `0` disabled, `1` MQTT credentials, or `2` client certificate |
+
+Wait for `3` before requesting a restart to apply a role change. Send hex `00 00 01 05` and read status `6` to confirm that the relay accepted it. The relay leaves a short window to read that status before calling the existing managed restart procedure. Scan again once it has restarted. The firmware checks the profile format, CA certificate, and client certificate/key pairing before saving the profile in a single NVS record. A malformed or incomplete write leaves the previous profile intact. BLE reports the saved mode. The serial log reports the live bridge connection.
+
+## Remote MQTT forwarding
+
+The relay in the active broker role bridges its loopback broker to the configured MQTT 5 TLS listener. The remote connection starts after SNTP provides valid UTC. It verifies the configured CA, the server name in the profile and the certificate validity period. A saved profile change takes effect without restarting while the relay is in the broker role.
+
+| Direction | Subscribed topic filters |
+| --- | --- |
+| Local to remote | `/dev/+/telem`, `/dev/+/prop/+/value`, `/dev/+/cmd/+/ack`, `/dev/+/cmd/+/nack`, `/dev/+/automation/state`, `/dev/+/prop/+/lifecycle` |
+| Remote to local | `/dev/+/prop/+/desired`, `/dev/+/prop/+/enabled`, `/dev/+/prop/+/delete`, `/dev/+/cmd/+/exec`, `/dev/+/automation/query` |
+
+Original topic and payload bytes are forwarded at QoS 0 with retention off. The bridge drops retained deliveries and duplicates marked by the source broker. It accepts payloads up to 1,024 bytes and topic names up to 127 bytes. The in-memory queue is bounded and messages expire after two seconds. Disconnects and profile changes discard pending messages. Bridge clients use clean sessions, so commands published during an outage are not replayed after reconnect.

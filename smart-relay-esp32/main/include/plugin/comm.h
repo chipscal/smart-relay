@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 #include "esp_err.h"
 
 
@@ -39,6 +41,9 @@ namespace clab::plugins {
     /// @param callback to execute whenever topic message is received
     /// @return ESP_OK on success.
     esp_err_t comm_sub_message(const char *topic, comm_message_callback_t callback);
+
+    /// @brief Match an MQTT topic against a subscription filter with wildcard levels.
+    bool comm_topic_matches(std::string_view filter, std::string_view topic);
 
     /// @brief Starts accepting discovery requests.
     /// @return ESP_OK on success.

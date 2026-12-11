@@ -38,13 +38,14 @@ namespace Clab.Smart.Relay.App
         private const int InitialPin = 762801;
         private const int CompleteLocalNameRecord = 0x09;
         private const int HeaderSize = 7;
-        private const int FragmentDataSize = 19;
+        private const int FragmentSize = 20;
         private const byte ProtocolVersion = 1;
 
         private static readonly Guid ServiceId = new("fc5820b0-0d4a-4873-9022-1de995f67110");
         private static readonly Guid CommandId = new("fc5820b0-0d4a-4873-9022-1de995f67111");
         private static readonly Guid StatusId  = new("fc5820b0-0d4a-4873-9022-1de995f67112");
         private static readonly Guid TimeServerId = new("fc5820b0-0d4a-4873-9022-1de995f67113");
+        private static readonly Guid BrokerSetupId = new("fc5820b0-0d4a-4873-9022-1de995f67114");
         private static readonly Regex DeviceUIDPattern = new("^R1[0-9A-Fa-f]{12}$");
         private static readonly Regex TimeServerPattern = new(
                 @"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\z");
@@ -119,9 +120,60 @@ namespace Clab.Smart.Relay.App
             return (networkBytes, passwordBytes);
         }
 
-        internal async Task<WifiSetupResult?> ApplyAsync(NearbyRelay relay, byte[] network, byte[] password,
+        internal Task<WifiSetupResult?> ApplyAsync(NearbyRelay relay, byte[] network, byte[] password,
                 Func<bool, string, Task<string>> getPairingPinAsync, Action onApplying, CancellationToken cancellationToken,
-                Func<string, Task<string>> editTimeServerAsync = null)
+                Func<string, Task<string>> editTimeServerAsync = null) =>
+                ApplyCoreAsync(relay, network, password, getPairingPinAsync, onApplying, cancellationToken, editTimeServerAsync, null);
+
+        internal async Task<BrokerSetupState> ConfigureBrokerAsync(NearbyRelay relay,
+                Func<bool, string, Task<string>> getPairingPinAsync, byte[] frame, Action onWriting,
+                CancellationToken cancellationToken)
+        {
+            BrokerSetupState toRet = null;
+            try
+            {
+                await ApplyCoreAsync(relay, null, null, getPairingPinAsync, null, cancellationToken, null, async (characteristic, token) =>
+                {
+                    var current = await ReadBrokerStateAsync(characteristic, token);
+                    if (frame == null)
+                    {
+                        toRet = current;
+                        return;
+                    }
+                    if (current.Result == BrokerSetupResult.APPLYING)
+                        throw new InvalidOperationException("The relay is saving another MQTT change. Try again shortly.");
+                    if (current.Result == BrokerSetupResult.RESTARTING)
+                        throw new InvalidOperationException("The relay is already restarting. Scan again in a moment.");
+                    if (!current.SavedBroker && frame[1] is ((byte)BrokerSetupOperation.REMOTE_LOGIN or
+                            (byte)BrokerSetupOperation.REMOTE_CERTIFICATE))
+                        throw new InvalidOperationException("Save the local broker role before saving a remote profile.");
+
+                    onWriting();
+                    await WriteFrameAsync(characteristic, frame, token, wideOffset: true);
+                    while (true)
+                    {
+                        current = await ReadBrokerStateAsync(characteristic, token);
+                        if (current.Result is BrokerSetupResult.SAVED or BrokerSetupResult.INVALID or BrokerSetupResult.STORAGE_FAILED or
+                                BrokerSetupResult.RESTARTING)
+                        {
+                            toRet = current;
+                            return;
+                        }
+                        await Task.Delay(250, token);
+                    }
+                });
+                return toRet;
+            }
+            finally
+            {
+                if (frame != null)
+                    CryptographicOperations.ZeroMemory(frame);
+            }
+        }
+
+        private async Task<WifiSetupResult?> ApplyCoreAsync(NearbyRelay relay, byte[] network, byte[] password,
+                Func<bool, string, Task<string>> getPairingPinAsync, Action onApplying, CancellationToken cancellationToken,
+                Func<string, Task<string>> editTimeServerAsync, Func<WireCharacteristic, CancellationToken, Task> configureBrokerAsync)
         {
             var device = relay.Device;
 #if WINDOWS
@@ -165,6 +217,7 @@ namespace Clab.Smart.Relay.App
                 var command = characteristics.Characteristics.FirstOrDefault(characteristic => characteristic.Uuid == CommandId);
                 var status = characteristics.Characteristics.FirstOrDefault(characteristic => characteristic.Uuid == StatusId);
                 var timeServer = characteristics.Characteristics.FirstOrDefault(characteristic => characteristic.Uuid == TimeServerId);
+                var brokerSetup = characteristics.Characteristics.FirstOrDefault(characteristic => characteristic.Uuid == BrokerSetupId);
 #else
                 await adapter.ConnectToDeviceAsync(device, cancellationToken: cancellationToken);
                 var service = await device.GetServiceAsync(ServiceId, cancellationToken)
@@ -172,6 +225,7 @@ namespace Clab.Smart.Relay.App
                 var command = await service.GetCharacteristicAsync(CommandId, cancellationToken);
                 var status = await service.GetCharacteristicAsync(StatusId, cancellationToken);
                 var timeServer = editTimeServerAsync == null ? null : await service.GetCharacteristicAsync(TimeServerId, cancellationToken);
+                var brokerSetup = configureBrokerAsync == null ? null : await service.GetCharacteristicAsync(BrokerSetupId, cancellationToken);
 #endif
                 if (command == null || status == null)
                     throw new InvalidOperationException("This device does not expose the expected Wi-Fi setup characteristics.");
@@ -189,6 +243,15 @@ namespace Clab.Smart.Relay.App
                         throw new InvalidOperationException("Update the relay firmware to configure its time server.");
                     if (!configured)
                         throw new InvalidOperationException("Save the relay's Wi-Fi settings first to set its individual Bluetooth PIN.");
+                }
+                if (configureBrokerAsync != null)
+                {
+#if !WINDOWS
+                    if (brokerSetup == null)
+                        throw new InvalidOperationException("Update the relay firmware to configure MQTT over Bluetooth.");
+#endif
+                    if (!configured)
+                        throw new InvalidOperationException("Save Wi-Fi settings first to set the relay's individual Bluetooth PIN.");
                 }
 
                 var key = PinKey(relay.DeviceUID);
@@ -234,6 +297,32 @@ namespace Clab.Smart.Relay.App
                 else if (storedPin == null)
                 {
                     await SavePinAsync(key, pin);
+                }
+
+                if (configureBrokerAsync != null)
+                {
+#if WINDOWS
+                    if (brokerSetup == null)
+                    {
+                        windowsStep = "rediscover the MQTT setup characteristic";
+                        var mqttSetup = await nativeService.GetCharacteristicsForUuidAsync(BrokerSetupId, BluetoothCacheMode.Uncached)
+                                .AsTask(cancellationToken);
+                        if (mqttSetup.Status != GattCommunicationStatus.Success)
+                            throw new InvalidOperationException($"Windows MQTT characteristic discovery failed ({mqttSetup.Status}, ATT error {mqttSetup.ProtocolError}).");
+                        brokerSetup = mqttSetup.Characteristics.FirstOrDefault();
+                        if (brokerSetup == null)
+                        {
+                            var discovered = string.Join(", ", characteristics.Characteristics.Select(characteristic => characteristic.Uuid));
+                            System.Diagnostics.Debug.WriteLine($"MQTT setup characteristic {BrokerSetupId} was not found. Discovered: {discovered}.");
+                            throw new InvalidOperationException(
+                                    "Windows found the Wi-Fi setup service but not its MQTT characteristic. Check the relay's boot log for 'BLE MQTT setup characteristic ready', then scan again.");
+                        }
+                    }
+                    windowsStep = "configure MQTT over Bluetooth";
+                    brokerSetup.ProtectionLevel = GattProtectionLevel.EncryptionAndAuthenticationRequired;
+#endif
+                    await configureBrokerAsync(brokerSetup, cancellationToken);
+                    return null;
                 }
 
                 if (editTimeServerAsync == null)
@@ -390,19 +479,24 @@ namespace Clab.Smart.Relay.App
         }
 
         private static async Task WriteFrameAsync(WireCharacteristic command, byte[] payload,
-                CancellationToken cancellationToken)
+                CancellationToken cancellationToken, bool wideOffset = false)
         {
             try
             {
 #if !WINDOWS
                 command.WriteType = CharacteristicWriteType.WithResponse;
 #endif
-                for (int k = 0; k < payload.Length; k += FragmentDataSize)
+                var offsetSize = wideOffset ? 2 : 1;
+                var fragmentSize = FragmentSize - offsetSize;
+                for (int k = 0; k < payload.Length; k += fragmentSize)
                 {
-                    var length = Math.Min(FragmentDataSize, payload.Length - k);
-                    var chunk = new byte[1 + length];
-                    chunk[0] = (byte)k;
-                    Array.Copy(payload, k, chunk, 1, length);
+                    var length = Math.Min(fragmentSize, payload.Length - k);
+                    var chunk = new byte[offsetSize + length];
+                    if (wideOffset)
+                        BinaryPrimitives.WriteUInt16LittleEndian(chunk, (ushort)k);
+                    else
+                        chunk[0] = (byte)k;
+                    Array.Copy(payload, k, chunk, offsetSize, length);
                     try
                     {
 #if WINDOWS
@@ -426,6 +520,17 @@ namespace Clab.Smart.Relay.App
             {
                 CryptographicOperations.ZeroMemory(payload);
             }
+        }
+
+        private static async Task<BrokerSetupState> ReadBrokerStateAsync(WireCharacteristic characteristic,
+                CancellationToken cancellationToken)
+        {
+            var data = await ReadCharacteristicAsync(characteristic, cancellationToken, requireSuccess: true);
+            if (data is not [BrokerSetupFrame.Version, <= (byte)BrokerSetupResult.RESTARTING, <= 1, <= 1,
+                    <= (byte)BrokerSetupOperation.REMOTE_CERTIFICATE])
+                throw new InvalidOperationException("The relay replied with an unsupported MQTT setup status.");
+
+            return new BrokerSetupState((BrokerSetupResult)data[1], data[2] == 1, data[3] == 1, (BrokerSetupOperation)data[4]);
         }
 
         private static async Task<byte[]> ReadCharacteristicAsync(WireCharacteristic characteristic,

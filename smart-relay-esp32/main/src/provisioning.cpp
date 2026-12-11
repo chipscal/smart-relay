@@ -1,4 +1,5 @@
 #include "ble/provisioning.h"
+#include "ble/broker_setup.h"
 
 #include <atomic>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include "iot_services/wifi_service.h"
 #include "nvs.h"
 #include "plugin/network_time.h"
+#include "services/gatt/ble_svc_gatt.h"
 
 using namespace clab::iot_services;
 using clab::plugins::time_server_capacity;
@@ -33,6 +35,8 @@ static const ble_uuid128_t status_uuid =
         BLE_UUID128_INIT(0x12,0x71,0xf6,0x95,0xe9,0x1d,0x22,0x90,0x73,0x48,0x4a,0x0d,0xb0,0x20,0x58,0xfc);
 static const ble_uuid128_t time_server_uuid =
         BLE_UUID128_INIT(0x13,0x71,0xf6,0x95,0xe9,0x1d,0x22,0x90,0x73,0x48,0x4a,0x0d,0xb0,0x20,0x58,0xfc);
+static const ble_uuid128_t broker_setup_uuid =
+        BLE_UUID128_INIT(0x14,0x71,0xf6,0x95,0xe9,0x1d,0x22,0x90,0x73,0x48,0x4a,0x0d,0xb0,0x20,0x58,0xfc);
 
 enum provisioning_status_t : uint8_t {
     READY,
@@ -119,17 +123,22 @@ bool provisioning_has_settings(void) {
 
 bool provisioning_accepts_connection(void) {
     const auto current = status.load();
-    return current != APPLYING && current != SAVED;
+    return current != APPLYING && current != SAVED && !broker_setup_restart_pending();
 }
 
 uint32_t provisioning_passkey(void) {
     return has_settings ? saved_profile.passkey : INITIAL_PASSKEY;
 }
 
-void provisioning_disconnected(void) {
+static void reset_wifi_frame() {
     received_size = 0;
     time_server_received_size = 0;
     memset(frame, 0, sizeof(frame));
+}
+
+void provisioning_disconnected(void) {
+    reset_wifi_frame();
+    broker_setup_disconnected();
 }
 
 static int access_status(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *context, void *arg) {
@@ -160,7 +169,7 @@ static int access_command(uint16_t conn, uint16_t attr, struct ble_gatt_access_c
 
     const auto offset = fragment[0];
     if (offset == 0)
-        provisioning_disconnected();
+        reset_wifi_frame();
     if (offset != received_size || offset + size - 1 > sizeof(frame)) {
         ESP_LOGW(TAG, "Rejected Wi-Fi setup fragment: unexpected offset");
         return BLE_ATT_ERR_INVALID_OFFSET;
@@ -179,7 +188,7 @@ static int access_command(uint16_t conn, uint16_t attr, struct ble_gatt_access_c
     if (frame[0] != PROTOCOL_VERSION || candidate.ssid_size == 0 || candidate.ssid_size > sizeof(candidate.ssid) ||
             candidate.password_size > sizeof(candidate.password) || received_size > expected_size) {
         ESP_LOGW(TAG, "Rejected Wi-Fi setup frame: invalid header");
-        provisioning_disconnected();
+        reset_wifi_frame();
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     }
     if (received_size < expected_size)
@@ -190,7 +199,7 @@ static int access_command(uint16_t conn, uint16_t attr, struct ble_gatt_access_c
         replacement |= static_cast<uint32_t>(frame[3 + index]) << (8 * index);
     memcpy(candidate.ssid, frame + HEADER_SIZE, candidate.ssid_size);
     memcpy(candidate.password, frame + HEADER_SIZE + candidate.ssid_size, candidate.password_size);
-    provisioning_disconnected();
+    reset_wifi_frame();
     if (!valid_credentials(candidate) || (has_settings && replacement != UINT32_MAX) ||
             (!has_settings && (replacement > 999999 || replacement == INITIAL_PASSKEY))) {
         ESP_LOGW(TAG, "Rejected Wi-Fi setup frame: invalid credential or PIN format");
@@ -254,6 +263,14 @@ static int access_time_server(uint16_t conn, uint16_t attr, struct ble_gatt_acce
     return 0;
 }
 
+static int access_broker_setup(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *context, void *arg) {
+    if (!has_settings)
+        return BLE_ATT_ERR_UNLIKELY;
+    if (context->op == BLE_GATT_ACCESS_OP_WRITE_CHR && !provisioning_accepts_connection())
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+    return broker_setup_access(conn, attr, context, arg);
+}
+
 int provisioning_register_gatt(void) {
     static const ble_gatt_chr_def characteristics[] = {
         {
@@ -271,6 +288,13 @@ int provisioning_register_gatt(void) {
                     BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN,
             .min_key_size = 16,
         },
+        {
+            .uuid = &broker_setup_uuid.u,
+            .access_cb = access_broker_setup,
+            .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_READ_AUTHEN |
+                    BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN,
+            .min_key_size = 16,
+        },
         { .uuid = nullptr }
     };
     static const ble_gatt_svc_def services[] = {
@@ -280,6 +304,22 @@ int provisioning_register_gatt(void) {
 
     const auto result = ble_gatts_count_cfg(services);
     return result == 0 ? ble_gatts_add_svcs(services) : result;
+}
+
+void provisioning_gatt_ready(void) {
+    uint16_t service_handle;
+    uint16_t broker_handle;
+    const auto service_result = ble_gatts_find_svc(&provisioning_service_uuid.u, &service_handle);
+    const auto broker_result = ble_gatts_find_chr(&provisioning_service_uuid.u, &broker_setup_uuid.u, nullptr, &broker_handle);
+    if (service_result != 0 || broker_result != 0) {
+        ESP_LOGE(TAG, "MQTT setup characteristic is missing from GATT: service=%d characteristic=%d",
+                service_result, broker_result);
+        return;
+    }
+
+    ESP_LOGI(TAG, "BLE MQTT setup characteristic ready (handle: %u)", static_cast<unsigned>(broker_handle));
+    // Let bonded clients with an older service range rediscover the appended characteristic.
+    ble_svc_gatt_changed(service_handle, broker_handle);
 }
 
 static esp_err_t start_wifi(const wifi_profile_t &profile) {
