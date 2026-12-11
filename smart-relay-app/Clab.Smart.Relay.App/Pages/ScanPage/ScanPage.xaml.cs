@@ -11,6 +11,8 @@ namespace Clab.Smart.Relay.App
 
         private bool _isConnecting;
         private bool _isScanning;
+        private int _profileLoad;
+        private ManualBrokerProfile _remoteProfile;
 
         public ObservableCollection<BrokerInfo> Items { get; } = new();
 
@@ -34,11 +36,13 @@ namespace Clab.Smart.Relay.App
             UpdateConnectionStatus();
             _timer.Start();
             _ = ScanBrokersAsync();
+            _ = LoadRemoteBrokerAsync();
         }
 
         protected override void OnDisappearing()
         {
             _timer.Stop();
+            _profileLoad++;
             _appState.MqttConnectionChanged -= OnConnectionChanged;
 
             base.OnDisappearing();
@@ -86,10 +90,10 @@ namespace Clab.Smart.Relay.App
             var (broker, state) = _appState.MqttConnection;
             ConnectionStatus.Text = state switch
             {
-                MqttConnectionState.CONNECTING   => $"Connecting to {broker.Name} ({broker.Host}:{broker.Port})…",
-                MqttConnectionState.CONNECTED    => $"Connected to {broker.Name} ({broker.Host}:{broker.Port})",
-                MqttConnectionState.RECONNECTING => $"Reconnecting to {broker.Name} ({broker.Host}:{broker.Port})…",
-                MqttConnectionState.FAILED       => $"Could not connect to {broker.Name} ({broker.Host}:{broker.Port}). Try again.",
+                MqttConnectionState.CONNECTING   => $"Connecting to {broker.ConnectionDisplay}…",
+                MqttConnectionState.CONNECTED    => $"Connected to {broker.ConnectionDisplay}",
+                MqttConnectionState.RECONNECTING => $"Reconnecting to {broker.ConnectionDisplay}…",
+                MqttConnectionState.FAILED       => $"Could not connect to {broker.ConnectionDisplay}. Try again.",
                 _                                => string.Empty
             };
             ConnectionStatus.IsVisible = ConnectionStatus.Text.Length > 0;
@@ -97,23 +101,74 @@ namespace Clab.Smart.Relay.App
 
         private async void OnConnectClicked(object sender, EventArgs e)
         {
-            if (_isConnecting || BrokerCollectionView.SelectedItem is not BrokerInfo broker)
+            if (BrokerCollectionView.SelectedItem is BrokerInfo broker)
+                await ConnectAsync(broker, UsernameEntry.Text, PasswordEntry.Text);
+        }
+
+        private async Task LoadRemoteBrokerAsync()
+        {
+            var load = ++_profileLoad;
+            SetRemoteBroker(null);
+            try
+            {
+                var profile = await ManualBrokerProfile.LoadLastRemoteAsync();
+                if (_profileLoad == load)
+                    SetRemoteBroker(profile);
+            }
+            catch (Exception exception)
+            {
+                Debug.WriteLine($"Saved broker could not be read ({exception.GetType().Name}).");
+            }
+        }
+
+        private void SetRemoteBroker(ManualBrokerProfile profile)
+        {
+            _remoteProfile = profile;
+            RemoteBrokerEndpoint.Text = profile?.CreateBroker().Endpoint;
+            RemoteBrokerCard.IsVisible = profile != null;
+        }
+
+        private async void OnConnectRemoteClicked(object sender, EventArgs e)
+        {
+            if (_remoteProfile is { } profile)
+                await ConnectAsync(profile.CreateBroker(), profile.Username, profile.Password);
+        }
+
+        private async void OnForgetRemoteClicked(object sender, EventArgs e)
+        {
+            if (_isConnecting)
+                return;
+
+            try
+            {
+                ManualBrokerProfile.ForgetLastRemote();
+                SetRemoteBroker(null);
+            }
+            catch (Exception)
+            {
+                await DisplayAlertAsync("Remote broker", "Could not remove the saved broker.", "Close");
+            }
+        }
+
+        private async Task ConnectAsync(BrokerInfo broker, string username, string password)
+        {
+            if (_isConnecting)
                 return;
 
             _isConnecting = true;
-            ConnectBtn.IsEnabled = false;
-            BrokerCollectionView.IsEnabled = false;
+            ConnectBtn.IsEnabled = ConnectRemoteBtn.IsEnabled = ForgetRemoteBtn.IsEnabled =
+                    BrokerCollectionView.IsEnabled = false;
             try
             {
-                var connected = await _appState.MqttConnectAsync(broker, UsernameEntry.Text, PasswordEntry.Text);
+                var connected = await _appState.MqttConnectAsync(broker, username, password);
                 if (connected && Shell.Current.CurrentPage == this)
                     await Shell.Current.GoToAsync("//DevicesPage");
             }
             finally
             {
                 _isConnecting = false;
-                ConnectBtn.IsEnabled = true;
-                BrokerCollectionView.IsEnabled = true;
+                ConnectBtn.IsEnabled = ConnectRemoteBtn.IsEnabled = ForgetRemoteBtn.IsEnabled =
+                        BrokerCollectionView.IsEnabled = true;
                 UpdateConnectionStatus();
             }
         }

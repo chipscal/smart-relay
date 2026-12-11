@@ -117,10 +117,12 @@ namespace Clab.Smart.Relay.App
                 {
                     var client = new MQTTClient(new MqttSettings
                     {
-                        Address  = broker.Host.ToString(),
-                        Port     = broker.Port,
-                        Username = username,
-                        Password = password
+                        Address      = broker.Host,
+                        Port         = broker.Port,
+                        Username     = username,
+                        Password     = password,
+                        UseTls       = broker.UseTls,
+                        TrustedCaPem = broker.TrustedCaPem
                     });
                     var firstConnection = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 

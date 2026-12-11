@@ -95,8 +95,8 @@ namespace Clab.Smart.Relay.App
             var connected = state == MqttConnectionState.CONNECTED;
             BrokerStatus.Text = state switch
             {
-                MqttConnectionState.CONNECTED    => $"Connected to {broker.Name} ({broker.Host}:{broker.Port})",
-                MqttConnectionState.RECONNECTING => $"Reconnecting to {broker.Name} ({broker.Host}:{broker.Port})…",
+                MqttConnectionState.CONNECTED    => $"Connected to {broker.ConnectionDisplay}",
+                MqttConnectionState.RECONNECTING => $"Reconnecting to {broker.ConnectionDisplay}…",
                 _                                => "No broker connected"
             };
             var currentDevices = devices.ToHashSet();
