@@ -6,6 +6,15 @@
 #include "esp_err.h"
 
 namespace clab::iot_services {
+    // Paused entries use one non-Base64 storage prefix. Legacy records are enabled.
+    inline constexpr char automation_paused_prefix = '!';
+
+    struct automation_state_t {
+        uint32_t occupied_rules;
+        uint32_t occupied_programs;
+        uint32_t paused_rules;
+        uint32_t paused_programs;
+    };
     
     /// @brief Initialize control service and loads last saved programs and controllers from flash.
     /// @return ESP_OK on success.
@@ -44,10 +53,19 @@ namespace clab::iot_services {
     /// @return ESP_OK on success
     /// @note this function is thread safe.
     esp_err_t        ctrl_rule_set(size_t idx, clab::iot_services::combined_rule_t
-            <CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE> &rule);
+            <CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE> &rule, bool enabled = true);
 
     /// @brief Replace the active program in the given slot while holding the control lock.
-    esp_err_t        ctrl_program_set(size_t idx, const dev_program_t &program);
+    esp_err_t        ctrl_program_set(size_t idx, const dev_program_t &program, bool enabled = true);
+
+    /// @brief Set the enabled state of an occupied slot. A resumed rule starts with fresh evaluations.
+    void             ctrl_set_automation_enabled(bool is_rule, size_t slot, bool enabled);
+
+    /// @brief Obtain occupied and paused slot masks under the control lock.
+    automation_state_t ctrl_get_automation_state();
+
+    /// @brief Merge automation requests with overrides at the given UTC time.
+    des_status_t     ctrl_get_output_requests(uint32_t program_ts, des_status_t overrides);
 
     /// @brief Evaluates rules using provided payload
     /// @param sender of the device status
@@ -73,9 +91,8 @@ namespace clab::iot_services {
             des_status_t *out_logic = NULL, bool output_enabled = true);
 
     
-    /// @brief Saves current control status onto the flash.
+    /// @brief Saves the condition evaluations, measurements, and output logic for a managed restart.
     /// @return ESP_OK on success.
-    /// @note call this function just before restart.
-    /// @note this function is NOT thread safe and must me called only one time before restart!
+    /// @note Takes the control lock. Call once just before restarting.
     esp_err_t       ctrl_save_status();
 }

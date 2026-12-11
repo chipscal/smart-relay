@@ -8,13 +8,16 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "mbedtls/base64.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <cmath>
+#include <memory>
 #include "string.h"
 
 static const char *TAG = "iot_services::ctrl_service";
@@ -29,6 +32,8 @@ namespace clab::iot_services {
     std::array<bool, 32>                                relay_logic_status;
 
     std::array<dev_program_t, CONFIG_IOT_PROGRAM_MAX>                   programs;
+    static std::array<bool, CONFIG_IOT_PROGRAM_MAX>                    paused_programs;
+    static std::array<bool, CONFIG_IOT_CRULE_MAX>                      paused_rules;
 
 
     clab::iot_services::des_status_t                                    rules_action;
@@ -40,6 +45,56 @@ namespace clab::iot_services {
 
 
     SemaphoreHandle_t               ctrl_mutex = NULL;
+
+    static void ctrl_refresh_rule_actions();
+
+    static constexpr size_t restart_encoded_capacity(size_t size) {
+        return 4 * ((size + 2) / 3) + 1;
+    }
+
+    template <typename T, size_t count>
+    static void restore_restart_snapshot(const char *key, std::array<T, count> &snapshot, size_t legacy_size = 0) {
+        constexpr size_t capacity = restart_encoded_capacity(sizeof(T) * count);
+        const auto encoded = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[capacity]);
+        const auto decoded = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[sizeof(T) * count]);
+        if (!encoded || !decoded) {
+            ESP_LOGE(TAG, "Cannot allocate restart snapshot buffers for %s", key);
+            return;
+        }
+
+        size_t encoded_size = 0;
+        auto result = storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, key,
+                reinterpret_cast<char *>(encoded.get()), capacity, &encoded_size);
+        if (result == ESP_ERR_NVS_NOT_FOUND)
+            return;
+
+        size_t decoded_size = 0;
+        if (result == ESP_OK &&
+                mbedtls_base64_decode(decoded.get(), sizeof(T) * count, &decoded_size, encoded.get(), encoded_size) == 0 &&
+                (decoded_size == sizeof(T) * count || (legacy_size != 0 && decoded_size == legacy_size))) {
+            // Legacy measurement snapshots can contain a partial final float.
+            memcpy(snapshot.data(), decoded.get(), decoded_size - decoded_size % sizeof(T));
+            ESP_LOGI(TAG, "Restored restart snapshot %s", key);
+        } else {
+            ESP_LOGW(TAG, "Cannot restore restart snapshot %s", key);
+        }
+
+        result = storage_db_remove(CONFIG_IOT_IO_STORAGE_NAMESPACE, key);
+        if (result != ESP_OK && result != ESP_ERR_NVS_NOT_FOUND)
+            ESP_LOGW(TAG, "Cannot remove restart snapshot %s: %s", key, esp_err_to_name(result));
+    }
+
+    template <typename T, size_t count>
+    static esp_err_t save_restart_snapshot(const char *key, const std::array<T, count> &snapshot,
+            uint8_t *encoded, size_t capacity) {
+        size_t size = 0;
+        if (mbedtls_base64_encode(encoded, capacity, &size, reinterpret_cast<const uint8_t *>(snapshot.data()),
+                    sizeof(T) * count) != 0) {
+            ESP_LOGE(TAG, "Cannot encode restart snapshot %s", key);
+            return ESP_FAIL;
+        }
+        return storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, key, reinterpret_cast<const char *>(encoded), size);
+    }
 
     esp_err_t ctrl_init(bool init_from_storage) {
         constexpr unsigned int prop_needs[] = {
@@ -153,7 +208,8 @@ namespace clab::iot_services {
         }
 
         // --------------------- programs:
-        uint8_t encoded_program[PROGRAM_BASE64_MAX_SIZE];
+        paused_programs.fill(false);
+        uint8_t encoded_program[PROGRAM_BASE64_MAX_SIZE + 1];
         uint8_t decoded_program[PROGRAM_TEXT_MAX_SIZE];
         for (int k = 0; k < programs.size(); k++) {
             char key_buf[8];
@@ -163,39 +219,19 @@ namespace clab::iot_services {
            
             if (init_from_storage && storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, key_buf,
                     reinterpret_cast<char *>(encoded_program), sizeof(encoded_program), &out_size) == ESP_OK) {
-                if (mbedtls_base64_decode(decoded_program, sizeof(decoded_program), &prop_size, encoded_program, out_size) != 0 ||
+                const size_t prefix_size = out_size > 0 && encoded_program[0] == automation_paused_prefix;
+                if (mbedtls_base64_decode(decoded_program, sizeof(decoded_program), &prop_size,
+                            encoded_program + prefix_size, out_size - prefix_size) != 0 ||
                         programs[k].parse_from(std::string_view(reinterpret_cast<const char *>(decoded_program), prop_size)) != ESP_OK)
                     ESP_LOGW(TAG, "Ignoring invalid stored program %d", k);
+                else
+                    paused_programs[k] = prefix_size != 0;
             }
         }
 
-        // --------------------- rule action:
-        memset(&rules_action, 0, sizeof(clab::iot_services::des_status_t));
-        if (init_from_storage && storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_r_action", (char *)buffer, sizeof(buffer), &out_size) == ESP_OK) {
-            ESP_LOGI(TAG, "Founded setting \"last_r_action\":%.*s (%d bytes)", out_size, buffer, out_size);
-
-            if (mbedtls_base64_decode(prop_value_buffer, sizeof(prop_value_buffer), &prop_size, buffer, out_size) == 0) {
-                
-                clab::iot_services::sprint_array_hex((char *)buffer, prop_value_buffer, prop_size);
-                ESP_LOGI(TAG, "Property: %s, Decoded size: %u", buffer, prop_size);
-
-                if (prop_size != sizeof(clab::iot_services::des_status_t)) {
-                    ESP_LOGE(TAG, "Deserialization error! Ignoring...");
-                }
-                else {
-                    memcpy(&rules_action, prop_value_buffer, prop_size);
-                }
-            } 
-
-        }
-        // cleaning up
-        result = storage_db_remove(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_r_action");
-        if (result != ESP_OK) {
-            ESP_LOGW(TAG, "Unable to remove <<<last_r_action>>>!");
-        }
-
         // --------------------- control_rules:
-        uint8_t encoded_rule[RULE_BASE64_MAX_SIZE];
+        paused_rules.fill(false);
+        uint8_t encoded_rule[RULE_BASE64_MAX_SIZE + 1];
         for (int k = 0; k < control_rules.size(); k++) {
             char key_buf[8];
             snprintf(key_buf, 8, "rule%d", k);
@@ -206,118 +242,32 @@ namespace clab::iot_services {
                     reinterpret_cast<char *>(encoded_rule), sizeof(encoded_rule), &out_size) == ESP_OK) {
                 ESP_LOGI(TAG, "Loading stored rule %d (%u bytes)", k, static_cast<unsigned int>(out_size));
 
-                if (mbedtls_base64_decode(prop_value_buffer, RULE_TEXT_MAX_SIZE, &prop_size, encoded_rule, out_size) == 0) {
+                const size_t prefix_size = out_size > 0 && encoded_rule[0] == automation_paused_prefix;
+                if (mbedtls_base64_decode(prop_value_buffer, RULE_TEXT_MAX_SIZE, &prop_size,
+                            encoded_rule + prefix_size, out_size - prefix_size) == 0) {
                     if (control_rules[k].parse_from(std::string_view(
                             reinterpret_cast<const char *>(prop_value_buffer), prop_size)) != ESP_OK) {
                         ESP_LOGE(TAG, "Deserialization error! Ignoring...");
                         memset(&(control_rules[k]), 0, sizeof(clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE>));
-                    }
+                    } else
+                        paused_rules[k] = prefix_size != 0;
                 }
             }
         }
 
-        // --------------------- control_inner_eval:
-        memset(&control_inner_eval, 0, control_inner_eval.size());
-        if (init_from_storage && storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_r_eval", (char *)buffer, sizeof(buffer), &out_size) == ESP_OK) {
-            ESP_LOGI(TAG, "Founded setting \"last_r_eval\":%.*s (%d bytes)", out_size, buffer, out_size);
-
-            if (mbedtls_base64_decode(prop_value_buffer, sizeof(prop_value_buffer), &prop_size, buffer, out_size) == 0) {
-                
-                clab::iot_services::sprint_array_hex((char *)buffer, prop_value_buffer, prop_size);
-                ESP_LOGI(TAG, "Property: %s, Decoded size: %u", buffer, prop_size);
-
-                if (prop_size != control_inner_eval.size()) {
-                    ESP_LOGE(TAG, "Deserialization error! Ignoring...");
-                }
-                else {
-                    memcpy(&control_inner_eval, prop_value_buffer, prop_size);
-                }
-            } 
-
-        }
-        // cleaning up
-        result = storage_db_remove(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_r_eval");
-        if (result != ESP_OK) {
-            ESP_LOGW(TAG, "Unable to remove <<<last_r_eval>>>!");
+        control_inner_eval.fill(false);
+        control_inner_last_measure.fill(NAN);
+        latch_logic_status.fill(false);
+        relay_logic_status.fill(false);
+        if (init_from_storage) {
+            restore_restart_snapshot("last_r_eval", control_inner_eval);
+            restore_restart_snapshot("last_r_measure", control_inner_last_measure, control_inner_last_measure.size());
+            restore_restart_snapshot("last_l_status", latch_logic_status);
+            restore_restart_snapshot("last_r_status", relay_logic_status);
         }
 
-        // --------------------- control_inner_last_measure:
-        memset(&control_inner_last_measure, 0, control_inner_last_measure.size());
-        if (init_from_storage && storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_r_measure", (char *)buffer, sizeof(buffer), &out_size) == ESP_OK) {
-            ESP_LOGI(TAG, "Founded setting \"last_r_measure\":%.*s (%d bytes)", out_size, buffer, out_size);
-
-            if (mbedtls_base64_decode(prop_value_buffer, sizeof(prop_value_buffer), &prop_size, buffer, out_size) == 0) {
-                
-                clab::iot_services::sprint_array_hex((char *)buffer, prop_value_buffer, prop_size);
-                ESP_LOGI(TAG, "Property: %s, Decoded size: %u", buffer, prop_size);
-
-                if (prop_size != control_inner_last_measure.size()) {
-                    ESP_LOGE(TAG, "Deserialization error! Ignoring...");
-                }
-                else {
-                    memcpy(&control_inner_last_measure, prop_value_buffer, prop_size);
-                }
-            } 
-
-        }
-        // cleaning up
-        result = storage_db_remove(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_r_measure");
-        if (result != ESP_OK) {
-            ESP_LOGW(TAG, "Unable to remove <<<last_r_measure>>>!");
-        }
-
-        // --------------------- latch_logic_status:
-        for (int k = 0; k < latch_logic_status.size(); k++)
-            latch_logic_status[k] = false;
-
-        if (init_from_storage && storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_l_status", (char *)buffer, sizeof(buffer), &out_size) == ESP_OK) {
-            ESP_LOGI(TAG, "Founded setting \"last_l_status\":%.*s (%d bytes)", out_size, buffer, out_size);
-
-            if (mbedtls_base64_decode(prop_value_buffer, sizeof(prop_value_buffer), &prop_size, buffer, out_size) == 0) {
-                
-                clab::iot_services::sprint_array_hex((char *)buffer, prop_value_buffer, prop_size);
-                ESP_LOGI(TAG, "Property: %s, Decoded size: %u", buffer, prop_size);
-
-                if (prop_size != latch_logic_status.size()) {
-                    ESP_LOGE(TAG, "Deserialization error! Ignoring...");
-                }
-                else {
-                    memcpy(&latch_logic_status, prop_value_buffer, prop_size);
-                }
-            } 
-        }
-        // cleaning up
-        result = storage_db_remove(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_l_status");
-        if (result != ESP_OK) {
-            ESP_LOGW(TAG, "Unable to remove <<<last_l_status>>>!");
-        }
-        
-        // --------------------- relay_logic_status:
-        for (int k = 0; k < relay_logic_status.size(); k++)
-            relay_logic_status[k] = false;
-
-        if (init_from_storage && storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_r_status", (char *)buffer, sizeof(buffer), &out_size) == ESP_OK) {
-            ESP_LOGI(TAG, "Founded setting \"last_r_status\":%.*s (%d bytes)", out_size, buffer, out_size);
-
-            if (mbedtls_base64_decode(prop_value_buffer, sizeof(prop_value_buffer), &prop_size, buffer, out_size) == 0) {
-                
-                clab::iot_services::sprint_array_hex((char *)buffer, prop_value_buffer, prop_size);
-                ESP_LOGI(TAG, "Property: %s, Decoded size: %u", buffer, prop_size);
-
-                if (prop_size != relay_logic_status.size()) {
-                    ESP_LOGE(TAG, "Deserialization error! Ignoring...");
-                }
-                else {
-                    memcpy(&relay_logic_status, prop_value_buffer, prop_size);
-                }
-            } 
-        }
-        // cleaning up
-        result = storage_db_remove(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_r_status");
-        if (result != ESP_OK) {
-            ESP_LOGW(TAG, "Unable to remove <<<last_r_status>>>!");
-        }
-
+        // Derive requests from the current slots. An old aggregate can include a removed rule.
+        ctrl_refresh_rule_actions();
         ESP_LOGI(TAG, "Port configuration... Ok...");
 
         return ESP_OK;
@@ -378,6 +328,9 @@ namespace clab::iot_services {
     static void ctrl_refresh_rule_actions() {
         rules_action = {};
         for (size_t rule_idx = 0; rule_idx < control_rules.size(); rule_idx++) {
+            if (paused_rules[rule_idx])
+                continue;
+
             const auto &action = control_rules[rule_idx].action;
             bool active = true;
             for (size_t inner_idx = 0; inner_idx < CONFIG_IOT_CRULE_SIZE; inner_idx++)
@@ -393,7 +346,16 @@ namespace clab::iot_services {
         }
     }
 
-    esp_err_t ctrl_rule_set(size_t idx, clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE> &rule){
+    static void reset_rule_evaluation(size_t slot) {
+        const auto first_condition = slot * CONFIG_IOT_CRULE_SIZE;
+        for (size_t k = 0; k < CONFIG_IOT_CRULE_SIZE; k++) {
+            control_inner_eval[first_condition + k] = false;
+            control_inner_last_measure[first_condition + k] = NAN;
+        }
+    }
+
+    esp_err_t ctrl_rule_set(size_t idx, clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE> &rule,
+            bool enabled) {
         if (idx >= control_rules.size()) {
             ESP_LOGW(TAG, "Rule[%u] outside of bounds", static_cast<unsigned int>(idx));
             return ESP_ERR_INVALID_ARG;
@@ -401,12 +363,9 @@ namespace clab::iot_services {
         
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
 
-        const auto first_condition = idx * CONFIG_IOT_CRULE_SIZE;
-        for (size_t k = 0; k < CONFIG_IOT_CRULE_SIZE; k++) {
-            control_inner_eval[first_condition + k] = rule.rules[k].op == unary_op_t::NOPE;
-            control_inner_last_measure[first_condition + k] = NAN;
-        }
         control_rules[idx] = rule;
+        paused_rules[idx] = !enabled;
+        reset_rule_evaluation(idx);
         ctrl_refresh_rule_actions();
 
         xSemaphoreGive(ctrl_mutex);
@@ -415,14 +374,48 @@ namespace clab::iot_services {
     }
 
 
-    esp_err_t ctrl_program_set(size_t idx, const dev_program_t &program) {
+    esp_err_t ctrl_program_set(size_t idx, const dev_program_t &program, bool enabled) {
         if (idx >= programs.size())
             return ESP_ERR_INVALID_ARG;
 
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
         programs[idx] = program;
+        paused_programs[idx] = !enabled;
         xSemaphoreGive(ctrl_mutex);
         return ESP_OK;
+    }
+
+    void ctrl_set_automation_enabled(bool is_rule, size_t slot, bool enabled) {
+        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        if (is_rule && slot < paused_rules.size() && paused_rules[slot] == enabled) {
+            paused_rules[slot] = !enabled;
+            reset_rule_evaluation(slot);
+            ctrl_refresh_rule_actions();
+        } else if (!is_rule && slot < paused_programs.size()) {
+            paused_programs[slot] = !enabled;
+        }
+        xSemaphoreGive(ctrl_mutex);
+    }
+
+    automation_state_t ctrl_get_automation_state() {
+        automation_state_t state = {};
+        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        for (size_t k = 0; k < control_rules.size(); k++) {
+            if (control_rules[k].action.type != port_type_t::EMPTY) {
+                state.occupied_rules |= uint32_t{1} << k;
+                if (paused_rules[k])
+                    state.paused_rules |= uint32_t{1} << k;
+            }
+        }
+        for (size_t k = 0; k < programs.size(); k++) {
+            if (!programs[k].is_empty()) {
+                state.occupied_programs |= uint32_t{1} << k;
+                if (paused_programs[k])
+                    state.paused_programs |= uint32_t{1} << k;
+            }
+        }
+        xSemaphoreGive(ctrl_mutex);
+        return state;
     }
 
     esp_err_t ctrl_port_loop(uint32_t actual_ts, dev_status_t &status, des_status_t &des_status, 
@@ -561,6 +554,9 @@ namespace clab::iot_services {
         
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
         for (size_t rule_idx = 0; rule_idx < control_rules.size(); rule_idx++) {
+            if (paused_rules[rule_idx] || control_rules[rule_idx].action.type == port_type_t::EMPTY)
+                continue;
+
             ESP_LOGI(TAG, "Rule[%d]  starting comparison...", rule_idx);
             
             for (size_t inner_idx = 0; inner_idx < control_rules[rule_idx].n_rules(); inner_idx++) {
@@ -671,27 +667,35 @@ namespace clab::iot_services {
         return to_ret;
     }
 
-    esp_err_t ctrl_loop(uint32_t program_ts, uint32_t uptime, dev_status_t &status, des_status_t &overrides,
-            des_status_t *out_logic, bool output_enabled) {
-
-        des_status_t desired;
-        ctrl_copy_des_status(overrides, desired);
-
-        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
-
-        // merge rule override
+    // Called with ctrl_mutex held.
+    static void merge_automation_requests(uint32_t program_ts, des_status_t &desired) {
         desired.latch_mask  |= rules_action.latch_mask;
         desired.relay_mask  |= rules_action.relay_mask;
-        // desired.led_mask    |= rules_action.led_mask;
 
         for (size_t k = 0; k < programs.size(); k++) {
             const auto &program = programs[k];
-            if (program_ts != 0 && program.is_active_at(program_ts)) {
+            if (!paused_programs[k] && program_ts != 0 && program.is_active_at(program_ts)) {
                 ESP_LOGI(TAG, "Prog[%u] active!", static_cast<unsigned int>(k));
                 desired.latch_mask |= program.latch_mask;
                 desired.relay_mask |= program.relay_mask;
             }
         }
+    }
+
+    des_status_t ctrl_get_output_requests(uint32_t program_ts, des_status_t overrides) {
+        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        merge_automation_requests(program_ts, overrides);
+        xSemaphoreGive(ctrl_mutex);
+        return overrides;
+    }
+
+    esp_err_t ctrl_loop(uint32_t program_ts, uint32_t uptime, dev_status_t &status, des_status_t &overrides,
+            des_status_t *out_logic, bool output_enabled) {
+
+        des_status_t desired = {};
+        ctrl_copy_des_status(overrides, desired);
+        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        merge_automation_requests(program_ts, desired);
         
         esp_err_t result = ctrl_port_loop(uptime, status, desired, out_logic, output_enabled);
         if (result != ESP_OK) {
@@ -707,87 +711,27 @@ namespace clab::iot_services {
     }
 
     esp_err_t ctrl_save_status() {
+        if (ctrl_mutex == nullptr)
+            return ESP_ERR_INVALID_STATE;
 
-        char        encoded_buffer[256];
-        size_t      encoded_size;
-        esp_err_t   result;
+        constexpr auto capacity = restart_encoded_capacity(std::max({
+                sizeof(control_inner_eval), sizeof(control_inner_last_measure),
+                sizeof(latch_logic_status), sizeof(relay_logic_status)}));
+        const auto encoded = std::unique_ptr<uint8_t[]>(new (std::nothrow) uint8_t[capacity]);
+        if (!encoded)
+            return ESP_ERR_NO_MEM;
 
-        // --------------------- rule action:
-        if (mbedtls_base64_encode((unsigned char *)encoded_buffer, sizeof(encoded_buffer), 
-                &encoded_size, (const unsigned char *)&rules_action, sizeof(clab::iot_services::des_status_t)) < 0) {
-            ESP_LOGE(TAG, "Unable to byte64 encode rules_action, too big!");
-            return ESP_FAIL;
-        }
-
-        ESP_LOGI(TAG, "Saving <last_r_action>: %.*s, (%d bytes)", encoded_size, encoded_buffer, encoded_size);
-        result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, 
-                "last_r_action", encoded_buffer, encoded_size); 
-        if (result != ESP_OK) {
-            ESP_LOGE(TAG, "Unable to save property!");
-            return ESP_FAIL;
-        }
-
-        // --------------------- control_inner_eval:
-        if (mbedtls_base64_encode((unsigned char *)encoded_buffer, sizeof(encoded_buffer), 
-                &encoded_size, (const unsigned char *)&control_inner_eval, control_inner_eval.size()) < 0) {
-            ESP_LOGE(TAG, "Unable to byte64 encode last_r_eval, too big!");
-            return ESP_FAIL;
-        }
-
-        ESP_LOGI(TAG, "Saving <last_r_eval>: %.*s, (%d bytes)", encoded_size, encoded_buffer, encoded_size);
-        result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, 
-                "last_r_eval", encoded_buffer, encoded_size); 
-        if (result != ESP_OK) {
-            ESP_LOGE(TAG, "Unable to save property!");
-            return ESP_FAIL;
-        }
-
-        // --------------------- control_inner_last_measure:
-        if (mbedtls_base64_encode((unsigned char *)encoded_buffer, sizeof(encoded_buffer), 
-                &encoded_size, (const unsigned char *)&control_inner_last_measure, control_inner_last_measure.size()) < 0) {
-            ESP_LOGE(TAG, "Unable to byte64 encode last_r_measure, too big!");
-            return ESP_FAIL;
-        }
-
-        ESP_LOGI(TAG, "Saving <last_r_measure>: %.*s, (%d bytes)", encoded_size, encoded_buffer, encoded_size);
-        result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, 
-                "last_r_measure", encoded_buffer, encoded_size); 
-        if (result != ESP_OK) {
-            ESP_LOGE(TAG, "Unable to save property!");
-            return ESP_FAIL;
-        }
-
-        // --------------------- latch_logic_status:
-        if (mbedtls_base64_encode((unsigned char *)encoded_buffer, sizeof(encoded_buffer), 
-                &encoded_size, (const unsigned char *)&latch_logic_status, latch_logic_status.size()) < 0) {
-            ESP_LOGE(TAG, "Unable to byte64 encode last_l_status, too big!");
-            return ESP_FAIL;
-        }
-
-        ESP_LOGI(TAG, "Saving <last_l_status>: %.*s, (%d bytes)", encoded_size, encoded_buffer, encoded_size);
-        result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, 
-                "last_l_status", encoded_buffer, encoded_size); 
-        if (result != ESP_OK) {
-            ESP_LOGE(TAG, "Unable to save property!");
-            return ESP_FAIL;
-        }
-
-        // --------------------- relay_logic_status:
-        if (mbedtls_base64_encode((unsigned char *)encoded_buffer, sizeof(encoded_buffer), 
-                &encoded_size, (const unsigned char *)&relay_logic_status, relay_logic_status.size()) < 0) {
-            ESP_LOGE(TAG, "Unable to byte64 encode last_r_status, too big!");
-            return ESP_FAIL;
-        }
-
-        ESP_LOGI(TAG, "Saving <last_r_status>: %.*s, (%d bytes)", encoded_size, encoded_buffer, encoded_size);
-        result = clab::iot_services::storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, 
-                "last_r_status", encoded_buffer, encoded_size); 
-        if (result != ESP_OK) {
-            ESP_LOGE(TAG, "Unable to save property!");
-            return ESP_FAIL;
-        }
-
-        return ESP_OK;
+        // Freeze rule evaluation and output control for a coherent managed-restart snapshot.
+        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        auto result = save_restart_snapshot("last_r_eval", control_inner_eval, encoded.get(), capacity);
+        if (result == ESP_OK)
+            result = save_restart_snapshot("last_r_measure", control_inner_last_measure, encoded.get(), capacity);
+        if (result == ESP_OK)
+            result = save_restart_snapshot("last_l_status", latch_logic_status, encoded.get(), capacity);
+        if (result == ESP_OK)
+            result = save_restart_snapshot("last_r_status", relay_logic_status, encoded.get(), capacity);
+        xSemaphoreGive(ctrl_mutex);
+        return result;
     }
 
 }

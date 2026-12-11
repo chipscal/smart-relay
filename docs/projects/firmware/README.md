@@ -16,6 +16,8 @@ Use the [board selector](../../../smart-relay-esp32/components/iot_services/incl
 4. [`control_plugin`](../../../smart-relay-esp32/main/src/control.cpp) loads stored settings, subscribes to MQTT commands and device telemetry, and starts the control task. [`ctrl_service.cpp`](../../../smart-relay-esp32/components/iot_services/src/ctrl_service.cpp) applies rules, programs, overrides, and port timing.
 5. The network task starts SNTP when Wi-Fi has an IPv4 address and publishes telemetry periodically after starting MQTT. BLE remains available for setup while Wi-Fi connects, during broker discovery and while the board is online.
 
+The managed MQTT `restart` command saves the physical I/O report and the latest condition results. Startup restores the saved relay and latch states, then rebuilds the rule requests from the existing enabled rules and their saved evaluations. The next telemetry from a rule's source updates its conditions normally. A power loss or `restart-hard` does not take a restart snapshot.
+
 ## Network time
 
 Each relay uses the first NTP server offered through IPv4 DHCP option 42. If DHCP supplies no server or the server fails to respond, it uses the saved BLE fallback or the firmware default. Set the firmware default in `idf.py menuconfig` under **Main Service → Default NTP fallback server** (`CONFIG_MAIN_NTP_FALLBACK_SERVER`). The reference value is `time.windows.com`. This works for both broker and client relays. In an installation without Internet access, advertise a reachable LAN time server through DHCP or set its address as the fallback.

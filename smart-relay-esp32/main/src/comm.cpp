@@ -91,29 +91,24 @@ namespace clab::plugins {
         return ESP_OK;
     }
 
-    static bool compare_with_wildcards(std::string subject, std::string test) {
-
-        auto subject_iter = subject.begin();
-        auto test_iter = test.begin();
-
-        while (subject_iter < subject.end() && test_iter < test.end()) {
-            
-            auto subject_delim = std::find(subject_iter, subject.end(), '/');
-            auto subject_sub = std::string_view(subject_iter, subject_delim);
-            subject_iter = subject_delim + 1;
-
-            auto test_delim = std::find(test_iter, test.end(), '/');
-            auto test_sub = std::string_view(test_iter, test_delim);
-            test_iter = test_delim + 1;
-
-            if (subject_delim == subject.end() && subject_sub.compare("#") == 0)
-                break;
-                
-            if (subject_sub.compare("+") != 0 && subject_sub.compare(test_sub) != 0)
+    static bool compare_with_wildcards(std::string_view filter, std::string_view topic) {
+        while (true) {
+            const auto filter_separator = filter.find('/');
+            const auto topic_separator = topic.find('/');
+            const auto filter_level = filter.substr(0, filter_separator);
+            if (filter_level == "#" && filter_separator == filter.npos)
+                return true;
+            if (filter_level != "+" && filter_level != topic.substr(0, topic_separator))
                 return false;
-        }
 
-        return true;
+            if (filter_separator == filter.npos)
+                return topic_separator == topic.npos;
+            if (topic_separator == topic.npos)
+                return filter.substr(filter_separator + 1) == "#";
+
+            filter.remove_prefix(filter_separator + 1);
+            topic.remove_prefix(topic_separator + 1);
+        }
     }
 
     /*
@@ -148,20 +143,29 @@ namespace clab::plugins {
         case MQTT_EVENT_PUBLISHED:
             ESP_LOGI(TAG, "MQTT_EVENT_PUBLISHED, msg_id=%d", event->msg_id);
             break;
-        case MQTT_EVENT_DATA:
+        case MQTT_EVENT_DATA: {
+            if (event->topic == nullptr)
+                break;
+
+            const std::string topic(event->topic, event->topic_len);
+            if ((topic.ends_with("/enabled") || topic.ends_with("/delete")) &&
+                    (event->retain || event->current_data_offset != 0 || event->data_len != event->total_data_len))
+                break;
+
             ESP_LOGI(TAG, "MQTT_EVENT_DATA");
             ESP_LOGI(TAG, "TOPIC=%.*s", event->topic_len, event->topic);
             ESP_LOGI(TAG, "DATA=%.*s", event->data_len, event->data);
 
             for (auto callback_kv : comm_callbacks) {
                 ESP_LOGI(TAG, "Comparing with: %s", callback_kv.first.c_str());
-                if (compare_with_wildcards(callback_kv.first, std::string(event->topic, event->topic_len))) {
+                if (compare_with_wildcards(callback_kv.first, topic)) {
                     ESP_LOGI(TAG, "Found!");
-                    comm_callbacks[callback_kv.first](event->topic, event->data, event->data_len);
+                    callback_kv.second(topic.c_str(), event->data, event->data_len);
                     break;
                 }
             }
             break;
+        }
         case MQTT_EVENT_ERROR:
             ESP_LOGI(TAG, "MQTT_EVENT_ERROR");
             if (event->error_handle->error_type == MQTT_ERROR_TYPE_TCP_TRANSPORT) {

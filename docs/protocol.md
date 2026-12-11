@@ -85,3 +85,21 @@ The app checks the program slot before publishing to `/desired`. The firmware ac
 Program records contain `{start,end,duration,idle}[outputs]`. Start and end are UTC Unix timestamps. Duration and idle are in seconds. The program can request outputs from start inclusive to end exclusive. It first requests its outputs at start and stops at start plus duration, or at end if end comes first. With zero idle it runs once. With positive idle the cycle repeats every duration plus idle seconds measured from start. The first idle second is exactly at the duration boundary of each cycle. Zero duration never requests an output. I/O delays, rule requests, and overrides still affect the physical output.
 
 The app edits and displays start and end in the current local time zone and converts those times to UTC for the wire. It rejects a newly selected local time that is skipped or occurs twice during a clock change. An unchanged saved time keeps its original UTC timestamp, including seconds.
+
+### Automation lifecycle
+
+Lifecycle commands accept only supported `ruleN` and `progN` aliases for the addressed relay. Publish requests without the retain flag. The firmware ignores retained operation replays.
+
+| Topic | Payload |
+| --- | --- |
+| `/dev/{uid}/automation/query` | Empty request to discover support and read current slot state. |
+| `/dev/{uid}/automation/state` | Base64-encoded four little-endian `uint32` masks in order. Occupied rules, occupied programs, paused rules, paused programs. Bit 0 represents slot 0. The relay publishes this on query and after successful changes. |
+| `/dev/{uid}/prop/{alias}/enabled` | ASCII `0` to pause or `1` to resume. An app can append `\|{token}\|{expected}` to correlate the response and compare the stored value before applying the change. |
+| `/dev/{uid}/prop/{alias}/delete` | Empty payload, or ASCII `{token}\|{expected}` for a correlated, conditional delete. |
+| `/dev/{uid}/prop/{alias}/lifecycle` | ASCII `{token}\|{status}\|{relayMask}\|{latchMask}`. The status is `ok`, `conflict`, or `rejected`. On success, the two eight-digit hexadecimal masks report outputs currently requested by automations or overrides. |
+
+Use a 32-character lowercase hexadecimal request token. The expected value is the exact Base64 property value previously reported on `/value`. A changed definition produces `conflict`. For an uncorrelated command, the response token is empty. The app enables the lifecycle actions after receiving a supported state frame.
+
+Pausing preserves the definition and slot across reboot. Editing a paused entry preserves its paused state. The relay records the definition and enabled state in the same NVS entry. Existing unmarked records load as enabled, and the `/desired` and `/value` encodings stay compatible. Resume resets rule evaluations and uses fresh telemetry. Programs evaluate their existing UTC schedule at the current time without replaying elapsed intervals.
+
+Delete erases the persistent slot, clears its live definition and cached evaluations, and withdraws its output requests. Deleting a valid, already empty slot succeeds. A subsequent property query for the slot returns the usual vacant-slot NACK. The same operations never modify other properties, and existing output delays continue to govern physical switching.
