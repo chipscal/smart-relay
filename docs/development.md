@@ -97,6 +97,12 @@ Use a Wi-Fi-provisioned ESP32-S3 in broker mode, an unloaded relay output, and a
 - Save a profile with a wrong CA, a mismatched hostname, or an expired server certificate on the test broker. Verify that TLS rejects each connection while the embedded broker remains available. On a boot without a reachable time source, verify the bridge waits for UTC while the embedded broker works.
 - Replace or disable the profile through BLE while the bridge is active. Verify forwarding stops on the old connection, the new profile connects when valid, and the same local broker remains available throughout.
 
+### Device maintenance bench verification
+
+On Windows or Android, connect to the LAN broker and open a test relay after it reports telemetry. Check that the three-dot menu opens next to its button at the top right of the device header and closes when dismissed. Select **Restart relay** and cancel the confirmation. Verify there is no restart on the serial log. Repeat and confirm. Expect the app to report that it sent the request, the relay to restart, and telemetry to resume. Test on a relay that hosts the broker and on a client relay when both are available. The app should reconnect to the broker normally. Check that the menu is hidden for cached devices until fresh telemetry arrives on the current session.
+
+The reference R1 has no latches, so **Refresh latch outputs** should be absent. On a board reporting latch outputs, use unloaded outputs, confirm **Refresh latch outputs**, and expect the relay to acknowledge the command and reapply the latch state. Check that a missing reply yields a confirmation timeout.
+
 ## Firmware boot smoke test
 
 [`pytest_smart_relay.py`](../smart-relay-esp32/pytest_smart_relay.py) observes the normal Smart Relay firmware over serial. Use one Smart Relay WiFi R1 rev. 0.1 with an ESP32-S3, its programmable serial connection, normal info-level boot logs, and disconnected output loads. Close any serial monitor that has the port open. The test works with or without a saved Wi-Fi profile and needs no broker, BLE scanner, or second board.

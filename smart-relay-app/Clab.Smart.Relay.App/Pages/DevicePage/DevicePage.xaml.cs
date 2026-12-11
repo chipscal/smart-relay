@@ -160,6 +160,7 @@ namespace Clab.Smart.Relay.App
             _programList.DevicePrograms = new ObservableCollection<DeviceProgramInfo>(
                     _isConnected ? BuildProgramRows(device, properties) : []);
             UpdateRefreshStatus();
+            UpdateMaintenance();
         }
 
         private static IEnumerable<DeviceProgramInfo> BuildProgramRows(Device device, IEnumerable<DevicePropertySnapshot> properties)
@@ -521,7 +522,7 @@ namespace Clab.Smart.Relay.App
             {
                 Content = new VerticalStackLayout
                 {
-                    Children = { _deviceHeader, _refreshStatus, _deviceStatus, _propertyList, _ruleList, _programList }
+                    Children = { BuildDeviceHeading(), _deviceStatus, _propertyList, _ruleList, _programList }
                 }
             };
         }
@@ -546,7 +547,7 @@ namespace Clab.Smart.Relay.App
             {
                 Content = new VerticalStackLayout
                 {
-                    Children = { _deviceHeader, _refreshStatus, _deviceStatus, _propertyList },
+                    Children = { BuildDeviceHeading(), _deviceStatus, _propertyList },
                     Margin = 10
                 }
             }, 0, 0);

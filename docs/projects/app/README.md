@@ -40,6 +40,15 @@ Open **Wi-Fi setup**, scan for a relay that already has Wi-Fi settings, and sele
 
 After saving the broker role, enter the remote TLS hostname or address and port. For **Username and password**, enter both fields and select the public `ca.crt`. For **Client certificate**, select the device certificate ZIP exported from Admin. Choose **Save remote profile** and wait for confirmation. **Disable remote profile** removes the saved remote configuration. The relay reports the saved authentication mode and keeps the profile contents private. When the broker role is active, the firmware connects with the new profile after UTC synchronization. Check the relay's serial log for the live connection result.
 
+## Device maintenance
+
+Open the **Maintenance** menu using the three dots at the top right of the device header. It appears once the current broker session has received telemetry from the selected device. Both actions ask for confirmation and are sent directly over the connected MQTT session.
+
+- **Restart relay** requests the firmware's managed restart. The app reports when it has sent the request. Wait for device telemetry to return and use **Scan** to reconnect if the broker stays disconnected. For a test with an active output, verify the restored state on the relay.
+- **Refresh latch outputs** appears when the device reports latch outputs. It reapplies their stored state and reports whether the relay confirmed the request. It can briefly drive the latch hardware.
+
+Forced restart remains a service command. Firmware updates follow a separate procedure while post-update diagnostics are tracked in [#20](https://github.com/chipscal/smart-relay/issues/20).
+
 ## Source map
 
 | Source | Responsibility |
