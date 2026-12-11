@@ -1,5 +1,6 @@
 #pragma once
 
+#include "esp_err.h"
 #include "esp_log.h"
 #include "esp_nimble_hci.h"
 #include "host/ble_hs.h"
@@ -21,8 +22,9 @@ extern "C" {
     /// @brief True if some client is connected.
     extern bool    gap_is_connected;
 
-    /// @brief Starts to advertise with the given advertisment parameters. Throws an error in advertisment data if in case of failure.
-    void    gap_advertise();
+    /// @brief Wait for the host to register provisioning services and start advertising.
+    /// @param timeout_ms Maximum wait in milliseconds.
+    esp_err_t gap_wait_for_startup(uint32_t timeout_ms);
  
     /// @brief Used when host resets.
     /// @param reason reason for the reset/disconnetion. 

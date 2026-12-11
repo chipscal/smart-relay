@@ -10,7 +10,7 @@ In `idf.py menuconfig`, set **IoT Service → Board hardware revision** to `1` f
 
 ## Startup and control
 
-1. [`app_main`](../../../smart-relay-esp32/main/src/main.cpp) checks OTA image state. The diagnostic hook currently returns success without exercising the hardware.
+1. [`app_main`](../../../smart-relay-esp32/main/src/main.cpp) checks OTA image state. For a pending image, it waits for local board services, a valid I/O report and BLE provisioning advertising before confirming the image. A failed check rejects the candidate and requests rollback.
 2. [`startup_plugin`](../../../smart-relay-esp32/main/src/startup.cpp) initializes the I²C bus, ADC, NVS, RTC, and I/O services. [`comm_plugin`](../../../smart-relay-esp32/main/src/comm.cpp) builds the device UID from the `R1` prefix and the station MAC address. The firmware starts BLE before Wi-Fi and uses the stored profile if one exists.
 3. The local MQTT role saved through BLE takes effect at boot. In broker mode, the firmware starts embedded Mosquitto and the UDP discovery server. Its own MQTT client connects over loopback. In client mode, the firmware broadcasts for the main device and retries discovery on errors. After a valid reply, it starts the MQTT client with the advertised IPv4 address and TCP port.
 4. [`control_plugin`](../../../smart-relay-esp32/main/src/control.cpp) loads stored settings, subscribes to MQTT commands and device telemetry, and starts the control task. [`ctrl_service.cpp`](../../../smart-relay-esp32/components/iot_services/src/ctrl_service.cpp) applies rules, programs, overrides, and port timing.
@@ -27,6 +27,10 @@ After synchronization, the serial log reports the Unix timestamp and identifies 
 The firmware enables DHCP-based time-server discovery before connecting to Wi-Fi. For an existing local `sdkconfig`, verify that **Component config → LWIP → SNTP** enables obtaining the NTP server from DHCP, allows at least two SNTP server slots and accepts one DHCP server. The checked-in defaults provide this configuration for new builds.
 
 Scheduled programs remain paused until the first successful SNTP synchronization of each boot. Telemetry and, when MQTT is available, rules and overrides continue to work. A later refresh failure preserves the running clock and SNTP keeps retrying. Programs evaluate UTC and relay or latch delays use monotonic uptime, so adjusting the clock leaves elapsed output delays intact.
+
+## OTA first boot
+
+Both broker and client roles use the same local checks. The bootloader must have application rollback enabled. On a pending boot, NVS initialization leaves the partition intact if recovery would require erasing it. Board initialization covers I²C, ADC, RTC and GPIO. The image must also produce a valid I/O report and start BLE provisioning advertising within five seconds of the check. Network setup, broker availability and time synchronization are outside these criteria. See [the OTA bench procedure](../../development.md#ota-first-boot-verification).
 
 ## Wi-Fi provisioning
 

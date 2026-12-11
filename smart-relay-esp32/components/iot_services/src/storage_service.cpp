@@ -12,13 +12,14 @@ static const char *TAG = "iot_services::storage_service";
 
 namespace clab::iot_services {
 
-    esp_err_t storage_init() {
+    esp_err_t storage_init(bool allow_erase) {
 
         esp_err_t result = nvs_flash_init();
         
-        if (result == ESP_ERR_NVS_NO_FREE_PAGES || result == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-            ESP_ERROR_CHECK(nvs_flash_erase());
-            result = nvs_flash_init();
+        if (allow_erase && (result == ESP_ERR_NVS_NO_FREE_PAGES || result == ESP_ERR_NVS_NEW_VERSION_FOUND)) {
+            result = nvs_flash_erase();
+            if (result == ESP_OK)
+                result = nvs_flash_init();
         }    
         if (result == ESP_OK) {
             ESP_LOGI(TAG, "NVM storage initialized.");

@@ -366,10 +366,10 @@ int gatt_svr_chr_ota_data_cb(uint16_t conn_handle, uint16_t attr_handle,
     return rc;
 }
 
-void gatt_svr_init() {
+int gatt_svr_init(void) {
 
     ble_svc_gap_init();
     ble_svc_gatt_init();
-    ble_gatts_count_cfg(gatt_svr_svcs);
-    ble_gatts_add_svcs(gatt_svr_svcs);
+    const int result = ble_gatts_count_cfg(gatt_svr_svcs);
+    return result == 0 ? ble_gatts_add_svcs(gatt_svr_svcs) : result;
 }

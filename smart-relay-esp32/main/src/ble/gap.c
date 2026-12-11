@@ -1,10 +1,16 @@
 #include "ble/gap.h"
 #include "ble/provisioning.h"
+#include <stdatomic.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "host/ble_sm.h"
 #include "host/ble_store.h"
 #include "host/util/util.h"
 
 #define GAP_ADV_INTERVAL_MS 250
+
+enum { GAP_STARTUP_PENDING = -1 };
+static atomic_int gap_startup_result = GAP_STARTUP_PENDING;
 
 uint8_t gap_addr_type;
 
@@ -13,7 +19,7 @@ bool gap_is_connected = false;
 
 int gap_event_handler(struct ble_gap_event *event, void *arg);
 
-void gap_advertise() {
+static int gap_advertise(void) {
 
     struct ble_gap_adv_params adv_params;
     struct ble_hs_adv_fields fields;
@@ -32,7 +38,7 @@ void gap_advertise() {
     if (rc != 0)
     {
         ESP_LOGE(LOG_TAG_GAP, "Cannot set BLE advertising data: %d", rc);
-        return;
+        return rc;
     }
 
     struct ble_hs_adv_fields response = {0};
@@ -42,7 +48,7 @@ void gap_advertise() {
     rc = ble_gap_adv_rsp_set_fields(&response);
     if (rc != 0) {
         ESP_LOGE(LOG_TAG_GAP, "Cannot set scan response: %d", rc);
-        return;
+        return rc;
     }
 
     // start advertising
@@ -56,9 +62,23 @@ void gap_advertise() {
     if (rc != 0)
     {
         ESP_LOGE(LOG_TAG_GAP, "Cannot start BLE advertising: %d", rc);
-        return;
+        return rc;
     }
     ESP_LOGI(LOG_TAG_GAP, "BLE Wi-Fi setup advertising started (interval: %d ms)", GAP_ADV_INTERVAL_MS);
+    return 0;
+}
+
+esp_err_t gap_wait_for_startup(uint32_t timeout_ms) {
+    const TickType_t started = xTaskGetTickCount();
+    const TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
+    int result;
+    while ((result = atomic_load(&gap_startup_result)) == GAP_STARTUP_PENDING) {
+        if (xTaskGetTickCount() - started >= timeout)
+            return ESP_ERR_TIMEOUT;
+        vTaskDelay(1);
+    }
+
+    return result == 0 ? ESP_OK : ESP_FAIL;
 }
 
 void gap_reset_cb(int reason) {
@@ -71,12 +91,14 @@ void gap_sync_cb(void) {
         rc = ble_hs_util_ensure_addr(provisioning_has_settings());
     if (rc != 0) {
         ESP_LOGE(LOG_TAG_GAP, "Cannot configure BLE identity: %d", rc);
+        atomic_store(&gap_startup_result, rc);
         return;
     }
     gap_addr_type = provisioning_has_settings() ? BLE_OWN_ADDR_RANDOM : BLE_OWN_ADDR_PUBLIC;
 
-    provisioning_gatt_ready();
-    gap_advertise();
+    const int gatt_result = provisioning_gatt_ready();
+    const int advertise_result = gap_advertise();
+    atomic_store(&gap_startup_result, gatt_result != 0 ? gatt_result : advertise_result);
 }
 
 int gap_event_handler(struct ble_gap_event *event, void *arg) {

@@ -9,7 +9,8 @@ namespace clab::iot_services
     /// @brief Initialize the NVM storage. 
     /// @return ESP_OK on success.
     /// @note this function is NOT thread safe and must me called only one time during initialization!
-    esp_err_t storage_init();
+    /// @param allow_erase Whether to erase and retry on incompatible or exhausted NVS.
+    esp_err_t storage_init(bool allow_erase = true);
 
     /// @brief Deinitialize the NVM storage. 
     /// @return ESP_OK on success.

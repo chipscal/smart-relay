@@ -12,7 +12,7 @@ extern const ble_uuid128_t provisioning_service_uuid;
 esp_err_t provisioning_init(void);
 int provisioning_register_gatt(void);
 /// @brief Report the MQTT characteristic and notify bonded clients of the provisioning service layout.
-void provisioning_gatt_ready(void);
+int provisioning_gatt_ready(void);
 int provisioning_configure_address(void);
 void provisioning_disconnected(void);
 bool provisioning_has_settings(void);
