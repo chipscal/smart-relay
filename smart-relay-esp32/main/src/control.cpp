@@ -29,11 +29,6 @@
 
 static const char *TAG = "plugins::control";
 
-// Defined in ctrl_service.cpp
-namespace clab::iot_services {
-    extern void ctrl_copy_des_status(des_status_t &from, des_status_t &to);
-}
-
 namespace clab::plugins {
 
     static constexpr std::string_view rule_prefix = "rule";
@@ -58,17 +53,8 @@ namespace clab::plugins {
     }
 
     TaskHandle_t    control_task_handle             = NULL;
-    uint32_t        control_task_loop_cnt           = 0;
-    uint32_t        control_latest_telem_loop_cnt   = 0;
+    clab::iot_services::des_status_t overrides;
 
-
-    // clab::iot_services::dev_status_t                                       status;
-
-    clab::iot_services::des_status_t                                       overrides;
-
-    
-    clab::iot_services::des_status_t                                       latest_o;
-    
     SemaphoreHandle_t                                                      control_mutex = NULL;
     
     
@@ -82,54 +68,48 @@ namespace clab::plugins {
 
 
     void control_task(void *params) {
-
-        uint8_t buffer[clab::iot_services::alligned_big_enough(clab::iot_services::io_buffer_report_size + 2)];
-        memset(&latest_o, 0, sizeof(clab::iot_services::des_status_t));
+        uint8_t buffer[clab::iot_services::alligned_big_enough(clab::iot_services::io_buffer_report_size + 2)] = {};
         clab::iot_services::dev_status_t actual_status(buffer, sizeof(buffer));
+        uint32_t previous_latches;
+        uint32_t previous_relays;
+        clab::iot_services::io_get_output_masks(previous_latches, previous_relays);
+        bool telemetry_pending = false;
 
         while (true) {
             vTaskDelay(pdMS_TO_TICKS(CONFIG_CONTROL_LOOP_INTERVAL_MILLIS));
 
-            esp_err_t result;
             const uint32_t program_ts = network_time_is_synchronized() ? clab::iot_services::rtc_get_utc() : 0;
             const auto uptime = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
 
-            // status update
-            control_task_loop_cnt++;
-            result = clab::iot_services::io_buffer_report(buffer, sizeof(buffer), true);
+            auto result = clab::iot_services::io_buffer_report(buffer, sizeof(buffer), true);
             if (result != ESP_OK) {
-                ESP_LOGE(TAG, "Error during full status report!");
-                //TODO: what to do?
+                ESP_LOGE(TAG, "Cannot read control input status: %s", esp_err_to_name(result));
+            } else {
+                result = clab::iot_services::ctrl_loop(program_ts, uptime, actual_status, overrides);
+                if (result != ESP_OK)
+                    ESP_LOGE(TAG, "Error during control loop: %s", esp_err_to_name(result));
             }
 
+            uint32_t latches;
+            uint32_t relays;
+            clab::iot_services::io_get_output_masks(latches, relays);
+            telemetry_pending |= latches != previous_latches || relays != previous_relays;
+            previous_latches = latches;
+            previous_relays = relays;
 
-            clab::iot_services::des_status_t tmp_latest_o;
-            clab::iot_services::ctrl_copy_des_status(latest_o, tmp_latest_o);
-
-
-            result = clab::iot_services::ctrl_loop(program_ts, uptime, actual_status, overrides, &tmp_latest_o);
-            if (result != ESP_OK) {
-                ESP_LOGE(TAG, "Error during ctrl loop!");
-                //TODO: what to do?
-            }
-
-            if (control_task_loop_cnt - control_latest_telem_loop_cnt > CONFIG_CONTROL_SEND_STATUS_MAX_EVERY_LOOPS &&
-                    (tmp_latest_o.latch_mask != latest_o.latch_mask || tmp_latest_o.relay_mask != latest_o.relay_mask)) {
-
-                ESP_LOGI(TAG, "Sending telemetry after an output change");
+            if (telemetry_pending) {
                 result = clab::plugins::comm_pub_telemetry();
                 if (result != ESP_OK) {
                     ESP_LOGE(TAG, "Cannot publish output-change telemetry: %s", esp_err_to_name(result));
+                } else {
+                    ESP_LOGI(TAG, "Published telemetry after an output change");
+                    telemetry_pending = false;
                 }
-                control_latest_telem_loop_cnt = control_task_loop_cnt;
             }
-
-            clab::iot_services::ctrl_copy_des_status(tmp_latest_o, latest_o);
-            
             ESP_LOGD(TAG, "Control loop done...");
         }
     }
-    
+
     esp_err_t control_plugin() {
         constexpr unsigned int buffer_needs[] = {
                 clab::iot_services::io_buffer_report_size,
@@ -218,7 +198,6 @@ namespace clab::plugins {
             
         }
 
-        control_task_loop_cnt = 0;
         auto task_result = xTaskCreate(control_task, "control", 4096, NULL, tskIDLE_PRIORITY, &control_task_handle); 
         if (task_result != pdPASS ) {
             ESP_LOGE(TAG, "Error occurred during send task creation...");

@@ -86,6 +86,10 @@ namespace clab::iot_services
     /// @note this function is thread safe.
     bool        io_latch_status(uint8_t latch);
 
+    /// @brief Read both output masks in one I/O snapshot.
+    /// @note Masks use bit zero for output zero. This function is thread safe.
+    void        io_get_output_masks(uint32_t &latches, uint32_t &relays);
+
     /// @brief Forces latches status refresh.
     /// @return ESP_OK on success
     /// @note this function is thread safe.

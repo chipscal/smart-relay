@@ -409,6 +409,22 @@ namespace clab::iot_services {
     }
 
 
+    void io_get_output_masks(uint32_t &latches, uint32_t &relays) {
+        static_assert(io_n_latch <= 32 && io_n_relay <= 32);
+        latches = 0;
+        relays = 0;
+        xSemaphoreTake(io_mutex, portMAX_DELAY);
+        for (size_t k = 0; k < latch_out.size(); k++) {
+            if (latch_status[k])
+                latches |= uint32_t{1} << k;
+        }
+        for (size_t k = 0; k < relay_out.size(); k++) {
+            if (relay_status[k])
+                relays |= uint32_t{1} << k;
+        }
+        xSemaphoreGive(io_mutex);
+    }
+
     esp_err_t io_latch_refresh() {
         ESP_LOGI(TAG, "Starting latch status refresh...");
 
@@ -503,29 +519,15 @@ namespace clab::iot_services {
         buffer[7] = 0U;
 
 
-        xSemaphoreTake(io_mutex, portMAX_DELAY);
-
-        // Latch 
-        uint32_t latch = 0;
-        for (int k = 0; k < latch_out.size(); k++) {
-            if (latch_status[k])
-                latch |= (1 << k);
-        }
-        if (!clab::iot_services::is_little_endian())
+        uint32_t latch;
+        uint32_t relay;
+        io_get_output_masks(latch, relay);
+        if (!clab::iot_services::is_little_endian()) {
             latch = clab::iot_services::swap_uint32(latch);
-        memcpy(&(buffer[8]), &latch, sizeof(uint32_t));
-
-        // Relay
-        uint32_t relay = 0;
-        for (int k = 0; k < relay_out.size(); k++) {
-            if (relay_status[k])
-                relay |= (1 << k);
-        }
-        if (!clab::iot_services::is_little_endian())
             relay = clab::iot_services::swap_uint32(relay);
+        }
+        memcpy(&(buffer[8]), &latch, sizeof(uint32_t));
         memcpy(&(buffer[12]), &relay, sizeof(uint32_t));
-
-        xSemaphoreGive(io_mutex);
 
         // Digital inputs
         uint32_t digital = 0;

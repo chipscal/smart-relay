@@ -48,7 +48,7 @@ Periodic telemetry and output-change telemetry use the same frame on `/dev/{uid}
 | From byte 24 | `uint16` readings in channel order, grouped by current (µA), voltage (mV), pulse count, and temperature (hundredths of a kelvin). Group lengths come from the header counts. |
 | After the readings | Model name bytes, including the terminating NUL. |
 
-`MAIN_LOOP_INTERVAL_MILLIS` controls periodic publishing. The control task can also publish after a change to the latch or relay outputs, using `CONTROL_SEND_STATUS_MAX_EVERY_LOOPS` as a rate limit. Both paths include the timestamp field, I/O report, and model name. On a zero timestamp, the app uses receipt time for the readings and reports that it is waiting for the relay clock in the program editor.
+`MAIN_LOOP_INTERVAL_MILLIS` controls periodic publishing. The control task also publishes in the cycle where it detects a relay or latch output change. Changes in the same cycle share one frame. If publishing fails, the task retries on the next cycle with the latest output state. Both paths include the timestamp field, I/O report, and model name. On a zero timestamp, the app uses receipt time for the readings and reports that it is waiting for the relay clock in the program editor.
 
 The payload layout comes from [the shared publisher](../smart-relay-esp32/main/src/comm.cpp), [the I/O report writer](../smart-relay-esp32/components/iot_services/src/io_service.cpp), and [the app decoder](../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs).
 
