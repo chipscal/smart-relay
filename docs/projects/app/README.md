@@ -16,6 +16,8 @@ Open **Wi-Fi setup** from the app menu to configure a nearby relay over Bluetoot
 
 After Wi-Fi setup, **Set fallback time server** reads the relay's current setting and lets you save a hostname or IPv4 address over BLE. Clear the field to restore the default. The relay restarts after saving. This action works without a broker connection.
 
+On Windows and Android, use **Wi-Fi setup → Firmware update** to install a local `smart-relay-esp32.bin` on a nearby relay. Select the relay by UID, choose the application binary, then review the UID and filename before confirming. You can cancel while the image is uploading. After upload, keep the relay nearby and powered while the app reconnects to check whether the new image was accepted or rolled back. The update works without Wi-Fi or MQTT after first setup has saved the relay's individual BLE PIN. The board needs a rollback-enabled bootloader and firmware with the current BLE update service. See the [BLE firmware update procedure](../../development.md#ble-firmware-update).
+
 ## Remote broker connection
 
 Open **Home → Connect manually** and enter the broker's DNS name or IP address and its MQTT port. **Use TLS** starts enabled with port `8883`. Use a reachable MQTT 5 TCP listener. Enter the username and password together when the listener requires them. For the embedded LAN broker, **Scan local network** still discovers the relay using UDP.
@@ -47,7 +49,7 @@ Open the **Maintenance** menu using the three dots at the top right of the devic
 - **Restart relay** requests the firmware's managed restart. The app reports when it has sent the request. Wait for device telemetry to return and use **Scan** to reconnect if the broker stays disconnected. For a test with an active output, verify the restored state on the relay.
 - **Refresh latch outputs** appears when the device reports latch outputs. It reapplies their stored state and reports whether the relay confirmed the request. It can briefly drive the latch hardware.
 
-Forced restart remains a service command. Firmware updates follow a separate procedure while post-update diagnostics are tracked in [#20](https://github.com/chipscal/smart-relay/issues/20).
+Forced restart remains a service command.
 
 ## Source map
 

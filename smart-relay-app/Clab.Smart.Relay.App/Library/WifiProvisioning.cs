@@ -33,7 +33,7 @@ namespace Clab.Smart.Relay.App
         STORAGE_FAILED
     }
 
-    internal sealed class WifiProvisioning
+    internal sealed partial class WifiProvisioning
     {
         private const int InitialPin = 762801;
         private const int CompleteLocalNameRecord = 0x09;
@@ -173,7 +173,9 @@ namespace Clab.Smart.Relay.App
 
         private async Task<WifiSetupResult?> ApplyCoreAsync(NearbyRelay relay, byte[] network, byte[] password,
                 Func<bool, string, Task<string>> getPairingPinAsync, Action onApplying, CancellationToken cancellationToken,
-                Func<string, Task<string>> editTimeServerAsync, Func<WireCharacteristic, CancellationToken, Task> configureBrokerAsync)
+                Func<string, Task<string>> editTimeServerAsync, Func<WireCharacteristic, CancellationToken, Task> configureBrokerAsync,
+                Func<WireCharacteristic, WireCharacteristic, CancellationToken, Task> firmwareActionAsync = null,
+                bool firmwareTransfer = false)
         {
             var device = relay.Device;
 #if WINDOWS
@@ -253,6 +255,8 @@ namespace Clab.Smart.Relay.App
                     if (!configured)
                         throw new InvalidOperationException("Save Wi-Fi settings first to set the relay's individual Bluetooth PIN.");
                 }
+                if (firmwareActionAsync != null && !configured)
+                    throw new InvalidOperationException("Complete the relay's first Wi-Fi setup to set its individual Bluetooth PIN.");
 
                 var key = PinKey(relay.DeviceUID);
                 string storedPin;
@@ -297,6 +301,43 @@ namespace Clab.Smart.Relay.App
                 else if (storedPin == null)
                 {
                     await SavePinAsync(key, pin);
+                }
+
+                if (firmwareActionAsync != null)
+                {
+#if WINDOWS
+                    windowsStep = "open the firmware update service";
+                    var firmwareService = discoveredServices.FirstOrDefault(service => service.Uuid == FirmwareServiceId);
+                    if (firmwareService == null ||
+                            await firmwareService.RequestAccessAsync().AsTask(cancellationToken) != DeviceAccessStatus.Allowed)
+                        throw new InvalidOperationException("Windows could not open the relay's firmware update service.");
+
+                    var firmwareCharacteristics = await firmwareService.GetCharacteristicsAsync(BluetoothCacheMode.Uncached)
+                            .AsTask(cancellationToken);
+                    if (firmwareCharacteristics.Status != GattCommunicationStatus.Success)
+                        throw new InvalidOperationException($"Firmware characteristic discovery failed ({firmwareCharacteristics.Status}).");
+
+                    var control = firmwareCharacteristics.Characteristics.FirstOrDefault(characteristic => characteristic.Uuid == FirmwareControlId);
+                    var data    = firmwareCharacteristics.Characteristics.FirstOrDefault(characteristic => characteristic.Uuid == FirmwareDataId);
+                    foreach (var characteristic in new[] { control, data })
+                        if (characteristic != null)
+                            characteristic.ProtectionLevel = GattProtectionLevel.EncryptionAndAuthenticationRequired;
+                    windowsStep = "communicate with the firmware update service";
+#else
+                    var firmwareService = await device.GetServiceAsync(FirmwareServiceId, cancellationToken)
+                            ?? throw new InvalidOperationException("The selected relay has no Bluetooth firmware update service.");
+                    var control = await firmwareService.GetCharacteristicAsync(FirmwareControlId, cancellationToken);
+                    var data    = await firmwareService.GetCharacteristicAsync(FirmwareDataId, cancellationToken);
+#if ANDROID
+                    if (firmwareTransfer)
+                        await device.RequestMtuAsync(247, cancellationToken);
+#endif
+#endif
+                    if (control == null || data == null)
+                        throw new InvalidOperationException("The relay needs firmware that supports updates from the app. Flash it over USB first.");
+
+                    await firmwareActionAsync(control, data, cancellationToken);
+                    return null;
                 }
 
                 if (configureBrokerAsync != null)
@@ -366,6 +407,8 @@ namespace Clab.Smart.Relay.App
             {
                 var message = $"Windows Bluetooth could not {windowsStep} (HRESULT 0x{exception.HResult:X8}).";
                 System.Diagnostics.Debug.WriteLine(message);
+                if (windowsStep == "discover Wi-Fi setup characteristics" && exception.HResult == unchecked((int)0x80070016))
+                    message += " If this persists after scanning again, remove the relay from Windows Bluetooth settings and reconnect with its saved PIN.";
                 throw new InvalidOperationException(message, exception);
             }
 #endif
@@ -483,9 +526,6 @@ namespace Clab.Smart.Relay.App
         {
             try
             {
-#if !WINDOWS
-                command.WriteType = CharacteristicWriteType.WithResponse;
-#endif
                 var offsetSize = wideOffset ? 2 : 1;
                 var fragmentSize = FragmentSize - offsetSize;
                 for (int k = 0; k < payload.Length; k += fragmentSize)
@@ -499,16 +539,7 @@ namespace Clab.Smart.Relay.App
                     Array.Copy(payload, k, chunk, offsetSize, length);
                     try
                     {
-#if WINDOWS
-                        var result = await command.WriteValueWithResultAsync(CryptographicBuffer.CreateFromByteArray(chunk),
-                                GattWriteOption.WriteWithResponse).AsTask(cancellationToken);
-                        if (result.Status != GattCommunicationStatus.Success)
-                            throw new InvalidOperationException($"Bluetooth write failed ({result.Status}, ATT error {result.ProtocolError}).");
-#else
-                        var resultCode = await command.WriteAsync(chunk, cancellationToken);
-                        if (resultCode != 0)
-                            throw new InvalidOperationException($"Bluetooth write failed (GATT status {resultCode}).");
-#endif
+                        await WriteCharacteristicAsync(command, chunk, cancellationToken);
                     }
                     finally
                     {
@@ -520,6 +551,28 @@ namespace Clab.Smart.Relay.App
             {
                 CryptographicOperations.ZeroMemory(payload);
             }
+        }
+
+        private sealed class GattWriteRejectedException(string message) : InvalidOperationException(message);
+
+        private static async Task WriteCharacteristicAsync(WireCharacteristic characteristic, byte[] payload,
+                CancellationToken cancellationToken)
+        {
+#if WINDOWS
+            var result = await characteristic.WriteValueWithResultAsync(CryptographicBuffer.CreateFromByteArray(payload),
+                    GattWriteOption.WriteWithResponse).AsTask(cancellationToken);
+            if (result.Status == GattCommunicationStatus.ProtocolError)
+                throw new GattWriteRejectedException($"The relay rejected the Bluetooth write (ATT error {result.ProtocolError}).");
+            if (result.Status != GattCommunicationStatus.Success)
+                throw new InvalidOperationException($"Bluetooth write failed ({result.Status}).");
+#else
+            characteristic.WriteType = CharacteristicWriteType.WithResponse;
+            var resultCode = await characteristic.WriteAsync(payload, cancellationToken);
+            if (resultCode is >= 1 and <= 0x13)
+                throw new GattWriteRejectedException($"The relay rejected the Bluetooth write (ATT error {resultCode}).");
+            if (resultCode != 0)
+                throw new InvalidOperationException($"Bluetooth write failed (GATT status {resultCode}).");
+#endif
         }
 
         private static async Task<BrokerSetupState> ReadBrokerStateAsync(WireCharacteristic characteristic,

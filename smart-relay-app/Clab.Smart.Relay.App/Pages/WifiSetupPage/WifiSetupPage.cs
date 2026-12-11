@@ -22,6 +22,7 @@ namespace Clab.Smart.Relay.App
             _devices.SelectedIndexChanged += (_, _) =>
             {
                 ResetBrokerSettings();
+                ResetFirmwareStatus();
                 UpdateControls();
             };
             _scan.Clicked += OnScanClicked;
@@ -34,7 +35,7 @@ namespace Clab.Smart.Relay.App
                 Padding = new Thickness(24),
                 Spacing = 16,
                 MaximumWidthRequest = 520,
-                Children = { _scan, _devices, _network, _password, _apply, _time, _pin, _status, CreateBrokerSettings() }
+                Children = { _scan, _devices, _network, _password, _apply, _time, _pin, _status, CreateBrokerSettings(), CreateFirmwareSettings() }
             };
             Content = new ScrollView { Content = form };
             UpdateControls();
@@ -144,7 +145,9 @@ namespace Clab.Smart.Relay.App
             });
         }
 
-        private async Task<string> RequestPinAsync(bool configured, string knownPin)
+        private Task<string> RequestPinAsync(bool configured, string knownPin) => RequestPinAsync(configured, knownPin, _status);
+
+        private async Task<string> RequestPinAsync(bool configured, string knownPin, Label statusLabel)
         {
             if (knownPin == null)
             {
@@ -155,12 +158,12 @@ namespace Clab.Smart.Relay.App
             }
 
 #if WINDOWS
-            _status.Text = "Authenticating the Bluetooth connection…";
+            statusLabel.Text = "Authenticating the Bluetooth connection…";
             return knownPin;
 #else
             var description = configured ? "Use the saved PIN if Bluetooth asks you to pair." :
                     "Use the initial PIN when Bluetooth asks you to pair.";
-            _status.Text = $"Bluetooth PIN: {knownPin}";
+            statusLabel.Text = statusLabel == _status ? $"Bluetooth PIN: {knownPin}" : "Authenticating the Bluetooth connection…";
             return await DisplayAlertAsync("Bluetooth pairing", $"{description}\n\n{knownPin}", "Continue", "Cancel")
                     ? knownPin : null;
 #endif
@@ -204,6 +207,7 @@ namespace Clab.Smart.Relay.App
             _scan.IsEnabled = _devices.IsEnabled = _network.IsEnabled = _password.IsEnabled = isIdle;
             _pin.IsEnabled = _apply.IsEnabled = _time.IsEnabled = isIdle && hasRelay;
             UpdateBrokerControls(isIdle, hasRelay);
+            UpdateFirmwareControls(isIdle, hasRelay);
         }
     }
 }

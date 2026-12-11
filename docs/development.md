@@ -129,6 +129,23 @@ if (partition->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY && candidate &&
 
 Run `idf.py -p COMx app-flash monitor` to build and flash just the factory launcher. It schedules the staged image once through ESP-IDF, which makes the next boot pending. After the trial, remove the temporary launcher and rebuild. Use a full flash of the normal firmware to restore the bench setup.
 
+### BLE firmware update
+
+Use a Smart Relay WiFi R1 rev. 0.1 with unloaded outputs, USB recovery access, and an individual BLE PIN from first setup. Build with ESP-IDF 5.5.4 and the custom OTA partition table. From `smart-relay-esp32`, install a known-good build containing the current BLE update service and rollback-enabled bootloader. Replace `COMx` with the board's serial port.
+
+```powershell
+idf.py -p COMx flash monitor
+```
+
+In another build of this firmware, generate the candidate with `idf.py build`. Use `build/smart-relay-esp32.bin` as the update file. Keep the configured relay's Wi-Fi access point and MQTT broker unavailable during these checks. Use both Windows and Android.
+
+For the first Windows trial, keep the existing Bluetooth pairing across the USB flash. Read **MQTT settings** after scanning to check provisioning discovery, then try the upload. If Windows still cannot enumerate the relay's characteristics, confirm you have its device-specific PIN, remove the relay under Windows Bluetooth settings, and scan again from the app to pair.
+
+1. In **Wi-Fi setup**, scan and select the relay. Under **Firmware update**, choose **Select firmware file** and pick the application binary. Choose **Update firmware** and check the UID and filename in the confirmation. Confirm the transfer and expect increasing progress, `OTA image staged` in the serial log, and an app confirmation for the same UID after restart. Check the serial log for `OTA image accepted` and verify the saved settings are still readable over BLE.
+2. Select `build/bootloader/bootloader.bin` and expect the file to be rejected before connecting. Repeat with an image larger than the 2 MiB limit. Start a valid upload, then use **Cancel upload** while the progress is increasing. Repeat by interrupting Bluetooth during transfer. In both cases the running slot should stay unchanged and a new upload should work after Bluetooth reconnects.
+3. Use a candidate with the controlled diagnostic failure from [OTA first-boot verification](#ota-first-boot-verification). Transfer its application binary. Expect the serial log to show rejection, the previously working image to boot, and the app to report rollback for the same UID. Keep a working build with the compatible BLE result service in the fallback slot.
+4. Repeat a successful upload. Make the relay unreachable over BLE after it starts restarting, then leave it unreachable for the app's one-minute verification window. Expect the app to report that it could not confirm the update. Check the actual running image in the serial log before retrying.
+
 ### Device maintenance bench verification
 
 On Windows or Android, connect to the LAN broker and open a test relay after it reports telemetry. Check that the three-dot menu opens next to its button at the top right of the device header and closes when dismissed. Select **Restart relay** and cancel the confirmation. Verify there is no restart on the serial log. Repeat and confirm. Expect the app to report that it sent the request, the relay to restart, and telemetry to resume. Test on a relay that hosts the broker and on a client relay when both are available. The app should reconnect to the broker normally. Check that the menu is hidden for cached devices until fresh telemetry arrives on the current session.

@@ -1,4 +1,5 @@
 #include "ble/provisioning.h"
+#include "ble/gatt_ota.h"
 #include "ble/broker_setup.h"
 
 #include <atomic>
@@ -157,7 +158,7 @@ static int access_command(uint16_t conn, uint16_t attr, struct ble_gatt_access_c
         return os_mbuf_append(context->om, &version, sizeof(version)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     }
 
-    if (!provisioning_accepts_connection())
+    if (gatt_ota_busy() || !provisioning_accepts_connection())
         return BLE_ATT_ERR_INSUFFICIENT_RES;
 
     uint8_t fragment[20];
@@ -227,7 +228,7 @@ static int access_time_server(uint16_t conn, uint16_t attr, struct ble_gatt_acce
         return os_mbuf_append(context->om, server, strlen(server)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     }
 
-    if (!provisioning_accepts_connection())
+    if (gatt_ota_busy() || !provisioning_accepts_connection())
         return BLE_ATT_ERR_INSUFFICIENT_RES;
 
     uint8_t fragment[20];
@@ -266,7 +267,7 @@ static int access_time_server(uint16_t conn, uint16_t attr, struct ble_gatt_acce
 static int access_broker_setup(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *context, void *arg) {
     if (!has_settings)
         return BLE_ATT_ERR_UNLIKELY;
-    if (context->op == BLE_GATT_ACCESS_OP_WRITE_CHR && !provisioning_accepts_connection())
+    if (context->op == BLE_GATT_ACCESS_OP_WRITE_CHR && (gatt_ota_busy() || !provisioning_accepts_connection()))
         return BLE_ATT_ERR_INSUFFICIENT_RES;
     return broker_setup_access(conn, attr, context, arg);
 }
