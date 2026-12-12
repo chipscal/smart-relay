@@ -14,6 +14,7 @@ public class DeviceProgramInfo
     public int    Index    => Slot - DeviceTags.PROG1 + 1;
     public string Start    => $"Start: {Program.LocalStart:G}";
     public string End      => $"End: {Program.LocalEnd:G}";
+    public string Schedule => $"{Start} · {End}";
     public string Timing   => Program.Idle == 0 ? $"Run once for {Program.Duration} s" :
             $"Active {Program.Duration} s · Idle {Program.Idle} s";
     public string Outputs  => string.Join(", ", Program.Outputs.Select(HumanInteractions.ConvertTagToHuman));

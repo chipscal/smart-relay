@@ -6,6 +6,12 @@
              SizeChanged="OnPageSizeChanged">
 
     <ContentPage.Resources>
+        <DataTemplate x:Key="TimedCommandEditButtonTemplate">
+            <ImageButton Source="{mi:Material Icon=Edit}"
+                         BackgroundColor="{AppThemeBinding Light=#0F000000, Dark=#0FFFFFFF}"
+                         WidthRequest="44" HeightRequest="44" CornerRadius="22" Padding="10"
+                         VerticalOptions="Center" />
+        </DataTemplate>
         <DataTemplate x:Key="MaintenanceButtonTemplate">
             <ImageButton Source="{mi:Material Icon=MoreVert}"
                          BackgroundColor="{AppThemeBinding Light=#0F000000, Dark=#0FFFFFFF}"

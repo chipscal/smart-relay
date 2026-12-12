@@ -1,70 +1,36 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:app="clr-namespace:Clab.Smart.Relay.App"
              x:Class="Clab.Smart.Relay.App.RuleListView">
 
 
     <VerticalStackLayout>
-        <Grid ColumnDefinitions="*,0.3*">
-            <Label Grid.Column="0"
-                    Text="Rules:"
-                   FontSize="20"
-                   HorizontalOptions="Start"
-                   VerticalOptions="Center"
-                   Margin="15,0"/>
-
-            <ImageButton Grid.Column="1"
-                         HorizontalOptions="End"
-                         Source="plus_button_primary.png"
-                         Margin="0"
-                         HeightRequest="10"
-                         CornerRadius="20"
-                         Clicked="AddRuleClicked">
-            </ImageButton>
-        </Grid>
+        <app:DeviceSlotSectionHeader Title="Rules" AddDescription="Add rule" AddClicked="AddRuleClicked" />
         <CollectionView x:Name="DeviceRulesListInstance"
                 ItemsSource="{Binding DeviceRules}"
                 Margin="5">
 
             <CollectionView.ItemsLayout>
-                <LinearItemsLayout Orientation="Vertical" />
+                <LinearItemsLayout Orientation="Vertical" ItemSpacing="2" />
             </CollectionView.ItemsLayout>
 
             <CollectionView.ItemTemplate>
                 <DataTemplate>
-                    <Border Padding="10"
-                            Margin="5">
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                            <Border Grid.Column="0"
-                                    Background="{StaticResource Primary}"
-                                    Stroke="{StaticResource Secondary}"
-                                    WidthRequest="50"
-                                    HeightRequest="50"
-                                    Margin="10"
-                                    HorizontalOptions="Start">
-                                <Border.StrokeShape>
-                                    <RoundRectangle CornerRadius="10"/>
-                                </Border.StrokeShape>
-                                <Label
-                                    Text="{Binding Index}"
-                                        Grid.Column="0"
-                                    HorizontalOptions="Center"
-                                    VerticalOptions="Center"
-                                    FontAttributes="Bold"
-                                    FontSize="{OnIdiom Phone=20, Tablet=24, Desktop=24}"/>
-                            </Border>
-
-                            <VerticalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
-                                <Label Text="{Binding CombinedRule}" FontSize="{OnIdiom Phone=17, Tablet=20, Desktop=20}" />
+                    <app:DeviceSlotCard Index="{Binding Index}">
+                        <app:DeviceSlotCard.Details>
+                            <VerticalStackLayout Spacing="4">
+                                <Label Text="{Binding CombinedRule}" Style="{StaticResource DeviceSlotPrimaryText}" />
                                 <Label Text="Paused" IsVisible="{Binding IsPaused}" FontAttributes="Bold" />
                             </VerticalStackLayout>
-
-                            <VerticalStackLayout Grid.Column="2" Spacing="6" VerticalOptions="Center">
+                        </app:DeviceSlotCard.Details>
+                        <app:DeviceSlotCard.Actions>
+                            <VerticalStackLayout Spacing="6">
                                 <Label Text="{Binding Action}" FontAttributes="Bold" HorizontalOptions="Center" />
                                 <Button Text="{Binding ActionButtonText}" CommandParameter="{Binding .}" Clicked="EditRuleClicked" />
                             </VerticalStackLayout>
-                        </Grid>
-                    </Border>
+                        </app:DeviceSlotCard.Actions>
+                    </app:DeviceSlotCard>
                 </DataTemplate>
             </CollectionView.ItemTemplate>
         </CollectionView>

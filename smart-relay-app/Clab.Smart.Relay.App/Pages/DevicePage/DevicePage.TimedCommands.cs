@@ -1,0 +1,237 @@
+using System.Diagnostics;
+using Clab.Smart.Relay.App.Common;
+
+namespace Clab.Smart.Relay.App
+{
+    public partial class DevicePage
+    {
+        private readonly HashSet<DeviceTags>           _checkedCommandSlots = [];
+        private readonly HashSet<DeviceTags>           _pendingCommands = [];
+        private readonly Dictionary<DeviceTags, string> _commandMessages = [];
+
+        private VerticalStackLayout _commandSection;
+        private VerticalStackLayout _commandCards;
+        private DeviceSlotSectionHeader _commandHeading;
+        private Label               _commandScanStatus;
+        private TimedCommandLimits  _commandLimits;
+        private TimedCommandRow[]   _renderedCommands = [];
+        private bool               _scanningCommands;
+
+        private sealed record TimedCommandRow(DeviceTags Slot, TimedCommandDefinition Definition,
+                string StoredValue, bool Pending, string Message)
+        {
+            public int Index => Slot - DeviceTags.CUSTOM0 + 1;
+        }
+
+        private void BuildTimedCommands()
+        {
+            _commandHeading = new DeviceSlotSectionHeader { Title = "Commands", AddDescription = "Add timed command" };
+            _commandHeading.AddClicked += async (_, _) => await OpenTimedCommandEditorAsync(null);
+            _commandCards = new VerticalStackLayout { Spacing = 2, Margin = 5 };
+            _commandScanStatus = new Label { Text = "Loading commands…", Margin = new Thickness(15, 0) };
+            _commandSection = new VerticalStackLayout
+            {
+                IsVisible = false, Children = { _commandHeading, _commandScanStatus, _commandCards }
+            };
+            _renderedCommands = [];
+        }
+
+        private void ResetTimedCommands()
+        {
+            _commandLimits = null;
+            _scanningCommands = false;
+            _checkedCommandSlots.Clear();
+            _pendingCommands.Clear();
+            _commandMessages.Clear();
+            _renderedCommands = [];
+            _commandCards.Children.Clear();
+            _commandSection.IsVisible = false;
+        }
+
+        private async Task ScanTimedCommandsAsync(Device device, CancellationTokenSource work)
+        {
+            var cancellationToken = work.Token;
+            _scanningCommands = true;
+            try
+            {
+                var result = await device.QueryPropertyAsync(DeviceTags.CUSTOM_LIMITS, cancellationToken);
+                if (_deviceWork != work || cancellationToken.IsCancellationRequested || result != PropertyQueryResult.VALUE)
+                    return;
+
+                _commandLimits = device.GetTimedCommandLimits();
+                if (_commandLimits == null)
+                    return;
+
+                RenderTimedCommands(device, device.GetSnapshot().Properties);
+                for (int k = 0; k < _commandLimits.SlotCount; k++)
+                {
+                    if (cancellationToken.IsCancellationRequested || !_appState.CanOpenDevice(device))
+                        return;
+                    var slot = DeviceTags.CUSTOM0 + k;
+                    var slotResult = await device.QueryPropertyAsync(slot, cancellationToken);
+                    if (_deviceWork != work || cancellationToken.IsCancellationRequested)
+                        return;
+                    if (slotResult != PropertyQueryResult.UNCONFIRMED)
+                        _checkedCommandSlots.Add(slot);
+                    RenderTimedCommands(device, device.GetSnapshot().Properties);
+                }
+            }
+            catch (Exception exception)
+            {
+                if (exception is not OperationCanceledException)
+                    Debug.WriteLine($"Timed command scan failed with {exception.GetType().Name}.");
+            }
+            finally
+            {
+                if (_deviceWork == work)
+                {
+                    _scanningCommands = false;
+                    RenderTimedCommands(device, device.GetSnapshot().Properties);
+                }
+            }
+        }
+
+        private void RenderTimedCommands(Device device, IEnumerable<DevicePropertySnapshot> properties)
+        {
+            var limits = _commandLimits;
+            _commandSection.IsVisible = _isConnected && limits != null;
+            _commandScanStatus.IsVisible = _scanningCommands;
+            if (!_commandSection.IsVisible)
+                return;
+
+            var outputs = device.GetChannels()?.Outputs.ToHashSet() ?? [];
+            var rows = properties.Where(property => limits.Supports(property.Tag) && _checkedCommandSlots.Contains(property.Tag))
+                    .OrderBy(property => property.Tag)
+                    .Select(property => new TimedCommandRow(property.Tag, TimedCommandDefinition.Parse(property.Value, limits),
+                            property.Value, _pendingCommands.Contains(property.Tag), _commandMessages.GetValueOrDefault(property.Tag)))
+                    .Where(row => row.Definition != null && outputs.Contains(row.Definition.Output))
+                    .ToArray();
+            _commandHeading.CanAdd = !_scanningCommands && rows.Length < limits.SlotCount && outputs.Count != 0;
+            if (_renderedCommands.SequenceEqual(rows))
+                return;
+
+            _renderedCommands = rows;
+            _commandCards.Children.Clear();
+            foreach (var row in rows)
+                _commandCards.Children.Add(BuildTimedCommandCard(device, row));
+        }
+
+        private View BuildTimedCommandCard(Device device, TimedCommandRow row)
+        {
+            var duration = new Label { Text = $"{row.Definition.Duration} ms" };
+            duration.SetDynamicResource(StyleProperty, "DeviceSlotPrimaryText");
+            var description = new VerticalStackLayout { Spacing = 4, Children = { duration } };
+            if (row.Message != null)
+                description.Children.Add(new Label { Text = row.Message });
+
+            var edit = (ImageButton)((DataTemplate)Resources["TimedCommandEditButtonTemplate"]).CreateContent();
+            edit.IsEnabled = !row.Pending;
+            var execute = new Button { Text = "Execute", IsEnabled = !row.Pending };
+            SemanticProperties.SetDescription(edit, $"Edit command {row.Index}");
+            SemanticProperties.SetDescription(execute, $"Execute command {row.Index}");
+            edit.Clicked += async (_, _) => await OpenTimedCommandEditorAsync(row);
+            execute.Clicked += async (_, _) => await ExecuteTimedCommandAsync(device, row);
+
+            if (row.Pending)
+                description.Children.Add(new Label { Text = "Sending…" });
+
+            var output = new Label
+            {
+                Text = HumanInteractions.ConvertTagToHuman(row.Definition.Output),
+                FontAttributes = FontAttributes.Bold,
+                HorizontalTextAlignment = TextAlignment.Center
+            };
+            var actions = new Grid
+            {
+                ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Auto) },
+                RowDefinitions = { new(GridLength.Auto), new(GridLength.Auto) },
+                ColumnSpacing = 4,
+                RowSpacing = 6
+            };
+            actions.Add(output, 1, 0);
+            actions.Add(edit, 0, 1);
+            actions.Add(execute, 1, 1);
+            return new DeviceSlotCard { Index = row.Index, Details = description, Actions = actions };
+        }
+
+        private async Task OpenTimedCommandEditorAsync(TimedCommandRow row)
+        {
+            var device = _device;
+            var limits = _commandLimits;
+            if (_isOpeningEditor || _isEditingProperty || _isChangingAutomation || !_isVisible ||
+                    device == null || limits == null || !_appState.CanOpenDevice(device) ||
+                    (row != null && _pendingCommands.Contains(row.Slot)))
+                return;
+
+            var cancellationToken = _deviceWork.Token;
+            _isOpeningEditor = true;
+            try
+            {
+                if (row != null)
+                {
+                    await Navigation.PushModalAsync(new SetTimedCommandModal(_appState, device, row.Slot,
+                            row.StoredValue, row.Definition));
+                    return;
+                }
+
+                for (int k = 0; k < limits.SlotCount; k++)
+                {
+                    var slot = DeviceTags.CUSTOM0 + k;
+                    var result = await device.QueryPropertyAsync(slot, cancellationToken);
+                    if (cancellationToken.IsCancellationRequested || !_appState.CanOpenDevice(device))
+                        return;
+
+                    if (result == PropertyQueryResult.NOT_FOUND)
+                    {
+                        await Navigation.PushModalAsync(new SetTimedCommandModal(_appState, device, slot, null, null));
+                        return;
+                    }
+                    if (result == PropertyQueryResult.UNCONFIRMED)
+                    {
+                        await DisplayAlertAsync("Commands", "The relay did not confirm an available slot. Try again.", "Close");
+                        return;
+                    }
+                }
+
+                await DisplayAlertAsync("Commands", "All command slots are in use.", "Close");
+            }
+            finally
+            {
+                _isOpeningEditor = false;
+            }
+        }
+
+        private async Task ExecuteTimedCommandAsync(Device device, TimedCommandRow row)
+        {
+            if (!_isVisible || _device != device || !_isConnected || !_appState.CanOpenDevice(device) ||
+                    _commandLimits?.Supports(row.Slot) != true ||
+                    device.GetSnapshot().Properties.FirstOrDefault(property => property.Tag == row.Slot)?.Value != row.StoredValue ||
+                    !_pendingCommands.Add(row.Slot))
+                return;
+
+            var work = _deviceWork;
+            _commandMessages.Remove(row.Slot);
+            RenderTimedCommands(device, device.GetSnapshot().Properties);
+            try
+            {
+                var result = await device.ExecuteTimedCommandAsync(row.Slot, work.Token);
+                if (_deviceWork == work)
+                    _commandMessages[row.Slot] = result switch
+                    {
+                        TimedCommandResult.ACCEPTED => "Request accepted.",
+                        TimedCommandResult.BUSY     => "Rejected: output busy or unavailable.",
+                        TimedCommandResult.REJECTED => "The relay rejected the request.",
+                        _                           => "Execution unconfirmed. Check the output before retrying."
+                    };
+            }
+            finally
+            {
+                if (_deviceWork == work)
+                {
+                    _pendingCommands.Remove(row.Slot);
+                    RenderTimedCommands(device, device.GetSnapshot().Properties);
+                }
+            }
+        }
+    }
+}

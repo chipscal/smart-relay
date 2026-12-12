@@ -210,12 +210,18 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
         if (topic.Split('/') is not ["", "dev", var deviceUID, "cmd", var command, "ack" or "nack"] || deviceUID != DeviceUID)
             return Task.CompletedTask;
 
+        var rejected = topic.EndsWith("/nack", StringComparison.Ordinal);
+        if (command == "custom")
+        {
+            CompleteTimedCommand(payload, rejected);
+            return Task.CompletedTask;
+        }
+
         Span<byte> buffer = stackalloc byte[sizeof(uint)];
         if (!Convert.TryFromBase64String(Encoding.UTF8.GetString(payload), buffer, out var length) || length != buffer.Length)
             return Task.CompletedTask;
 
         var timestamp = BinaryPrimitives.ReadUInt32LittleEndian(buffer);
-        var rejected = topic.EndsWith("/nack", StringComparison.Ordinal);
         if (rejected)
             Debug.WriteLine($"Command[{timestamp}] topic: {topic} result: fail");
         if (command == "query" && rejected)
@@ -225,7 +231,10 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
                 request = _propertyQueries.FirstOrDefault(entry => entry.Value.HasStarted && entry.Value.Timestamp == timestamp);
 
             if (request.Value != null)
+            {
+                ForgetMissingTimedCommand(request.Key);
                 CompletePropertyQuery(request.Key, request.Value, PropertyQueryResult.NOT_FOUND);
+            }
         }
         if (_commandResponses.TryGetValue((command, timestamp), out var response))
             response.TrySetResult(rejected ? DeviceCommandResult.REJECTED : DeviceCommandResult.ACKNOWLEDGED);

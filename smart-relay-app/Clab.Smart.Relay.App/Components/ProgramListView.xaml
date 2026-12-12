@@ -1,60 +1,39 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:app="clr-namespace:Clab.Smart.Relay.App"
              x:Class="Clab.Smart.Relay.App.ProgramListView">
 
 
     <VerticalStackLayout x:Name="Stack">
-        <Grid ColumnDefinitions="*,0.3*">
-            <Label Grid.Column="0"
-                    Text="Programs:"
-                   FontSize="20"
-                   HorizontalOptions="Start"
-                   VerticalOptions="Center"
-                   Margin="15,0"/>
-
-            <ImageButton Grid.Column="1"
-                         HorizontalOptions="End"
-                         Source="plus_button_primary.png"
-                         Margin="0"
-                         HeightRequest="10"
-                         CornerRadius="20"
-                         Clicked="AddProgramClicked">
-            </ImageButton>
-        </Grid>
+        <app:DeviceSlotSectionHeader Title="Programs" AddDescription="Add program" AddClicked="AddProgramClicked" />
         <CollectionView x:Name="ProgramListInstance" 
                 ItemsSource="{Binding DevicePrograms}"
                 Margin="5"
                 HorizontalOptions="Fill">
 
             <CollectionView.ItemsLayout>
-                <LinearItemsLayout Orientation="Vertical" />
+                <LinearItemsLayout Orientation="Vertical" ItemSpacing="2" />
             </CollectionView.ItemsLayout>
 
             <CollectionView.ItemTemplate>
                 <DataTemplate>
-                    <Border Padding="10"
-                            Margin="5">
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                            <Border WidthRequest="42" HeightRequest="42" Background="{StaticResource Primary}"
-                                    Stroke="{StaticResource Secondary}" VerticalOptions="Center">
-                                <Border.StrokeShape>
-                                    <RoundRectangle CornerRadius="10" />
-                                </Border.StrokeShape>
-                                <Label Text="{Binding Index}" FontAttributes="Bold"
-                                       HorizontalOptions="Center" VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="4">
-                                <Label Text="{Binding Start}" />
-                                <Label Text="{Binding End}" />
-                                <Label Text="{Binding Timing}" />
-                                <Label Text="{Binding Outputs}" FontAttributes="Bold" />
+                    <app:DeviceSlotCard Index="{Binding Index}">
+                        <app:DeviceSlotCard.Details>
+                            <VerticalStackLayout Spacing="4">
+                                <Label Text="{Binding Timing}" Style="{StaticResource DeviceSlotPrimaryText}" />
+                                <Label Text="{Binding Schedule}" />
                                 <Label Text="Paused" IsVisible="{Binding IsPaused}" FontAttributes="Bold" />
                             </VerticalStackLayout>
-                            <Button Grid.Column="2" Text="{Binding ActionButtonText}" CommandParameter="{Binding .}"
-                                    Clicked="EditProgramClicked" VerticalOptions="Center" />
-                        </Grid>
-                    </Border>
+                        </app:DeviceSlotCard.Details>
+                        <app:DeviceSlotCard.Actions>
+                            <VerticalStackLayout Spacing="6">
+                                <Label Text="{Binding Outputs}" FontAttributes="Bold" HorizontalTextAlignment="Center"
+                                       MaximumWidthRequest="110" />
+                                <Button Text="{Binding ActionButtonText}" CommandParameter="{Binding .}" Clicked="EditProgramClicked" />
+                            </VerticalStackLayout>
+                        </app:DeviceSlotCard.Actions>
+                    </app:DeviceSlotCard>
                 </DataTemplate>
             </CollectionView.ItemTemplate>
         </CollectionView>

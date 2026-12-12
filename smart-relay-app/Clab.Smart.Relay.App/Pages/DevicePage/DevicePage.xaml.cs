@@ -117,7 +117,10 @@ namespace Clab.Smart.Relay.App
                 device.OnPropertyChanged += _deviceChangedHandler;
 
                 if (isConnected)
+                {
                     _ = ScanAllPropertiesAsync(device, work);
+                    _ = ScanTimedCommandsAsync(device, work);
+                }
             }
 
             RenderDevice();
@@ -137,6 +140,7 @@ namespace Clab.Smart.Relay.App
             _device = null;
             _isConnected = false;
             _isScanning = false;
+            ResetTimedCommands();
             work?.Cancel();
             work?.Dispose();
         }
@@ -159,6 +163,7 @@ namespace Clab.Smart.Relay.App
             _ruleList.DeviceRules = new ObservableCollection<DeviceRuleInfo>(_isConnected ? BuildRuleRows(device, properties) : []);
             _programList.DevicePrograms = new ObservableCollection<DeviceProgramInfo>(
                     _isConnected ? BuildProgramRows(device, properties) : []);
+            RenderTimedCommands(device, properties);
             UpdateRefreshStatus();
             UpdateMaintenance();
         }
@@ -255,7 +260,9 @@ namespace Clab.Smart.Relay.App
                 var knownTags = device.Properties.Keys.ToHashSet();
                 var endRule = DeviceTags.RULE1 + ruleSlots;
                 var endProgram = DeviceTags.PROG1 + programSlots;
-                var tags = new List<DeviceTags>(knownTags.Where(tag => tag is not (DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS) &&
+                var tags = new List<DeviceTags>(knownTags.Where(tag =>
+                        tag is not (DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS or DeviceTags.CUSTOM_LIMITS) &&
+                        (tag < DeviceTags.CUSTOM0 || tag > DeviceTags.CUSTOM7) &&
                         (tag < endRule || tag > DeviceTags.RULE32) &&
                         (tag < endProgram || tag > DeviceTags.PROG32)));
                 for (int k = 0; k < Math.Max(programSlots, ruleSlots); k++)
@@ -311,6 +318,7 @@ namespace Clab.Smart.Relay.App
             _propertyList = new PropertyListView { OnEditPropertyAsync = EditPropertyAsync };
             _ruleList = new RuleListView();
             _programList = new ProgramListView();
+            BuildTimedCommands();
 
             _ruleList.OnAddRuleClicked = () => OpenRuleEditorAsync(null);
             _ruleList.OnEditRuleClicked = rule => OpenAutomationActionsAsync($"Rule {rule.Index}", rule.Slot, rule.StoredValue,
@@ -522,7 +530,7 @@ namespace Clab.Smart.Relay.App
             {
                 Content = new VerticalStackLayout
                 {
-                    Children = { BuildDeviceHeading(), _deviceStatus, _propertyList, _ruleList, _programList }
+                    Children = { BuildDeviceHeading(), _deviceStatus, _propertyList, _commandSection, _ruleList, _programList }
                 }
             };
         }
@@ -555,7 +563,7 @@ namespace Clab.Smart.Relay.App
             {
                 Content = new VerticalStackLayout
                 {
-                    Children = { _ruleList, _programList },
+                    Children = { _commandSection, _ruleList, _programList },
                     Margin = 10
                 }
             }, 0, 1);
