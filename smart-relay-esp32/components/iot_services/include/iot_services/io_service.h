@@ -109,6 +109,10 @@ namespace clab::iot_services
     /// @brief Notify the given task when a filtered digital level or accepted pulse count changes.
     void        io_set_input_listener(TaskHandle_t listener);
 
+    /// @brief Register a nonblocking callback for filtered local digital transitions.
+    void        io_set_digital_edge_listener(void (*listener)(uint32_t rising, uint32_t falling, uint32_t levels,
+            int64_t observed_us));
+
     /// @brief Get actual pulse counter
     /// @param input channel
     /// @return actual counter.

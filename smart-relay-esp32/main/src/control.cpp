@@ -21,6 +21,7 @@
 #include "iot_services/storage_service.h"
 #include "iot_services/comm_api.h"
 #include "iot_services/ctrl_service.h"
+#include "iot_services/reaction_service.h"
 #include "iot_services/board.h"
 #include "plugin/comm.h"
 #include "plugin/custom_commands.h"
@@ -34,6 +35,8 @@ namespace clab::plugins {
     static constexpr char override_alias[] = "over";
     static constexpr std::string_view rule_prefix = "rule";
     static constexpr std::string_view rule_limits_alias = "rule_limits";
+    static constexpr std::string_view reaction_prefix = "react";
+    static constexpr std::string_view reaction_limits_alias = "react_limits";
     static constexpr std::string_view program_prefix = "prog";
     static constexpr std::string_view program_limits_alias = "program_limits";
     static constexpr size_t program_max_slots = 32;
@@ -257,11 +260,13 @@ namespace clab::plugins {
 
         // Validate the slot before using the alias as an NVS key or changing control state.
         const bool is_rule = std::string_view(alias).starts_with(rule_prefix);
+        const bool is_reaction = std::string_view(alias).starts_with(reaction_prefix);
         size_t slot = 0;
-        const auto valid_slot = is_rule
-                ? try_get_slot(std::string_view(alias).substr(rule_prefix.size()), CONFIG_IOT_CRULE_MAX, slot)
-                : std::string_view(alias).starts_with(program_prefix) &&
-                        try_get_slot(std::string_view(alias).substr(program_prefix.size()), CONFIG_IOT_PROGRAM_MAX, slot);
+        const auto valid_slot =
+                (is_rule && try_get_slot(std::string_view(alias).substr(rule_prefix.size()), CONFIG_IOT_CRULE_MAX, slot)) ||
+                (is_reaction && try_get_slot(std::string_view(alias).substr(reaction_prefix.size()), CONFIG_IOT_REACTION_MAX, slot)) ||
+                (std::string_view(alias).starts_with(program_prefix) &&
+                        try_get_slot(std::string_view(alias).substr(program_prefix.size()), CONFIG_IOT_PROGRAM_MAX, slot));
         const char *response = "rejected";
         clab::iot_services::des_status_t requests = {};
         if (valid_slot) {
@@ -282,7 +287,10 @@ namespace clab::plugins {
                         result = clab::iot_services::storage_db_remove(CONFIG_IOT_IO_STORAGE_NAMESPACE, alias.c_str());
 
                     if (result == ESP_OK || result == ESP_ERR_NVS_NOT_FOUND) {
-                        if (is_rule) {
+                        if (is_reaction) {
+                            clab::iot_services::reaction_clear(slot);
+                            result = ESP_OK;
+                        } else if (is_rule) {
                             clab::iot_services::combined_rule_t<CONFIG_IOT_CRULE_SIZE, CONFIG_IOT_DEVICEUID_MAX_SIZE> empty_rule;
                             result = clab::iot_services::ctrl_rule_set(slot, empty_rule);
                         } else {
@@ -292,15 +300,20 @@ namespace clab::plugins {
                 } else {
                     if (paused == enable)
                         result = save_automation(alias.c_str(), value, !enable);
-                    if (result == ESP_OK)
-                        clab::iot_services::ctrl_set_automation_enabled(is_rule, slot, enable);
+                    if (result == ESP_OK) {
+                        if (is_reaction)
+                            clab::iot_services::reaction_set_enabled(slot, enable);
+                        else
+                            clab::iot_services::ctrl_set_automation_enabled(is_rule, slot, enable);
+                    }
                 }
 
                 if (result == ESP_OK) {
                     response = "ok";
                     const auto utc = network_time_is_synchronized() ? clab::iot_services::rtc_get_utc() : 0;
                     requests = clab::iot_services::ctrl_get_output_requests(utc, override_snapshot());
-                    publish_automation_state();
+                    if (!is_reaction)
+                        publish_automation_state();
                 }
             }
         }
@@ -439,6 +452,17 @@ namespace clab::plugins {
             }
             prop_is_ok = true;
 #endif
+        } else if (alias_string.starts_with(reaction_prefix)) {
+            size_t slot;
+            if (!try_get_slot(std::string_view(alias_string).substr(reaction_prefix.size()), CONFIG_IOT_REACTION_MAX, slot))
+                return;
+
+            result = clab::iot_services::reaction_save(slot, {payload, payload_size});
+            if (result != ESP_OK) {
+                ESP_LOGW(TAG, "Unable to save Reaction: %s", esp_err_to_name(result));
+                return;
+            }
+            prop_is_ok = true;
         } else if (alias_string.starts_with(rule_prefix)) {
             size_t idx = 0;
             if (!try_get_slot(std::string_view(alias_string).substr(rule_prefix.size()), CONFIG_IOT_CRULE_MAX, idx)) {
@@ -611,6 +635,10 @@ namespace clab::plugins {
                     const uint8_t limits[] = {CONFIG_IOT_CRULE_MAX, CONFIG_IOT_CRULE_SIZE};
                     property_found = mbedtls_base64_encode(property_buffer, sizeof(property_buffer),
                             &out_size, limits, sizeof(limits)) == 0;
+                } else if (alias == reaction_limits_alias) {
+                    const uint8_t limits[] = {1, CONFIG_IOT_REACTION_MAX, CONFIG_IOT_REACTION_SIZE};
+                    property_found = mbedtls_base64_encode(property_buffer, sizeof(property_buffer),
+                            &out_size, limits, sizeof(limits)) == 0;
                 } else if (alias == program_limits_alias) {
                     const uint8_t limits[] = {CONFIG_IOT_PROGRAM_MAX};
                     property_found = mbedtls_base64_encode(property_buffer, sizeof(property_buffer),
@@ -627,17 +655,21 @@ namespace clab::plugins {
                 } else if ((!alias.starts_with(rule_prefix) ||
                             try_get_slot(alias.substr(rule_prefix.size()), CONFIG_IOT_CRULE_MAX, slot)) &&
                            (!alias.starts_with(program_prefix) ||
-                            try_get_slot(alias.substr(program_prefix.size()), CONFIG_IOT_PROGRAM_MAX, slot))) {
+                            try_get_slot(alias.substr(program_prefix.size()), CONFIG_IOT_PROGRAM_MAX, slot)) &&
+                           (!alias.starts_with(reaction_prefix) ||
+                            try_get_slot(alias.substr(reaction_prefix.size()), CONFIG_IOT_REACTION_MAX, slot))) {
                     result = clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE,
                             key_buffer, reinterpret_cast<char *>(property_buffer), sizeof(property_buffer), &out_size);
-                    if ((alias.starts_with(rule_prefix) || alias.starts_with(program_prefix)) &&
+                    const bool indexed = alias.starts_with(rule_prefix) || alias.starts_with(program_prefix) ||
+                            alias.starts_with(reaction_prefix);
+                    if (indexed &&
                             result != ESP_OK && result != ESP_ERR_NVS_NOT_FOUND) {
                         // The editors treat a negative acknowledgment for a supported slot as vacant.
                         ESP_LOGW(TAG, "Unable to read stored slot: %s", esp_err_to_name(result));
                         return;
                     }
                     property_found = result == ESP_OK;
-                    if (property_found && (alias.starts_with(rule_prefix) || alias.starts_with(program_prefix)) &&
+                    if (property_found && indexed &&
                             is_paused_record(reinterpret_cast<const char *>(property_buffer), out_size)) {
                         --out_size;
                         memmove(property_buffer, property_buffer + 1, out_size);

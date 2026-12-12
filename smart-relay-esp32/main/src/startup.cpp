@@ -17,6 +17,7 @@
 #include "iot_services/storage_service.h"
 #include "iot_services/io_service.h"
 #include "iot_services/ctrl_service.h"
+#include "iot_services/reaction_service.h"
 
 static const char *TAG = "plugins::startup";
 
@@ -43,6 +44,7 @@ namespace clab::plugins {
         ESP_RETURN_ON_ERROR(clab::iot_services::io_init(&restored_outputs), TAG, "I/O initialization failed");
         ESP_RETURN_ON_ERROR(clab::iot_services::ctrl_init(true), TAG, "Control initialization failed");
         ESP_RETURN_ON_ERROR(clab::iot_services::ctrl_start_outputs(restored_outputs), TAG, "Output restoration failed");
+        ESP_RETURN_ON_ERROR(clab::iot_services::reaction_init(), TAG, "Reaction initialization failed");
         ESP_LOGI(TAG, "I/O service intialized...");
 
         return ESP_OK;

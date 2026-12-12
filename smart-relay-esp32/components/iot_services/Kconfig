@@ -37,6 +37,28 @@ menu "IoT Service"
         help 
             Number of maximum combined rules the device supports
 
+    config IOT_DIGITAL_DEBOUNCE_MS
+        int "Digital input debounce (ms)"
+        range 20 1000
+        default 80
+        help
+            Time an input level must remain stable before updating telemetry
+            and evaluating local Reactions. Applies to both digital edges.
+
+    config IOT_REACTION_SIZE
+        int "Conditions per Reaction"
+        range 1 32
+        default 4
+        help
+            Number of condition slots in each local Reaction.
+
+    config IOT_REACTION_MAX
+        int "Max Reactions"
+        range 1 32
+        default 8
+        help
+            Number of persistent local Reaction slots.
+
     config IOT_DEVICEUID_MAX_SIZE
         int "Max length of the DeviceUID"
         default 14
