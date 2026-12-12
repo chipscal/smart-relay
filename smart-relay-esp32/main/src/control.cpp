@@ -2,7 +2,6 @@
 
 #include "esp_log.h"
 #include "esp_system.h"
-#include "esp_timer.h"
 #include "mbedtls/base64.h"
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
@@ -24,6 +23,7 @@
 #include "iot_services/ctrl_service.h"
 #include "iot_services/board.h"
 #include "plugin/comm.h"
+#include "plugin/custom_commands.h"
 #include "plugin/network_time.h"
 #include <cmath>
 
@@ -53,7 +53,6 @@ namespace clab::plugins {
         return parsed.ec == std::errc{} && parsed.ptr == end && slot < slot_count;
     }
 
-    TaskHandle_t    control_task_handle             = NULL;
     static clab::iot_services::des_status_t overrides {};
 
     static SemaphoreHandle_t control_mutex = nullptr;
@@ -97,51 +96,16 @@ namespace clab::plugins {
     
 
 
-    void control_task(void *params) {
-        uint8_t buffer[clab::iot_services::alligned_big_enough(clab::iot_services::io_buffer_report_size + 2)] = {};
-        clab::iot_services::dev_status_t actual_status(buffer, sizeof(buffer));
-        uint32_t previous_latches;
-        uint32_t previous_relays;
-        clab::iot_services::io_get_output_masks(previous_latches, previous_relays);
-        bool telemetry_pending = false;
-
+    static void control_task(void *) {
         while (true) {
-            vTaskDelay(pdMS_TO_TICKS(CONFIG_CONTROL_LOOP_INTERVAL_MILLIS));
-
             const uint32_t program_ts = network_time_is_synchronized() ? clab::iot_services::rtc_get_utc() : 0;
-            const auto uptime = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
-
-            auto result = clab::iot_services::io_buffer_report(buffer, sizeof(buffer), true);
-            if (result != ESP_OK) {
-                ESP_LOGE(TAG, "Cannot read control input status: %s", esp_err_to_name(result));
-            } else {
-                auto applied_override = override_snapshot();
-                result = clab::iot_services::ctrl_loop(program_ts, uptime, actual_status, applied_override);
-                if (result != ESP_OK)
-                    ESP_LOGE(TAG, "Error during control loop: %s", esp_err_to_name(result));
-            }
-
-            uint32_t latches;
-            uint32_t relays;
-            clab::iot_services::io_get_output_masks(latches, relays);
-            telemetry_pending |= latches != previous_latches || relays != previous_relays;
-            previous_latches = latches;
-            previous_relays = relays;
-
-            if (telemetry_pending) {
-                result = clab::plugins::comm_pub_telemetry();
-                if (result != ESP_OK) {
-                    ESP_LOGE(TAG, "Cannot publish output-change telemetry: %s", esp_err_to_name(result));
-                } else {
-                    ESP_LOGI(TAG, "Published telemetry after an output change");
-                    telemetry_pending = false;
-                }
-            }
-            ESP_LOGD(TAG, "Control loop done...");
+            clab::iot_services::ctrl_loop(program_ts, override_snapshot());
+            vTaskDelay(pdMS_TO_TICKS(CONFIG_CONTROL_LOOP_INTERVAL_MILLIS));
         }
     }
 
     esp_err_t control_plugin() {
+        clab::iot_services::ctrl_set_output_listener(xTaskGetCurrentTaskHandle());
         if (!control_mutex) {
             control_mutex = xSemaphoreCreateMutex();
             if (!control_mutex)
@@ -150,8 +114,6 @@ namespace clab::plugins {
 
         restore_override();
 
-        ESP_ERROR_CHECK(clab::iot_services::ctrl_init(true));
-        ESP_LOGI(TAG, "Control service intialized...");
 
         char topic_buffer[64];
         sprintf(topic_buffer, "/dev/%s/prop/+/desired", clab::plugins::comm_get_device_uid());
@@ -169,7 +131,7 @@ namespace clab::plugins {
 
         ESP_ERROR_CHECK(comm_sub_message("/dev/+/telem", on_telem_received));
 
-        auto task_result = xTaskCreate(control_task, "control", 4096, NULL, tskIDLE_PRIORITY, &control_task_handle); 
+        auto task_result = xTaskCreate(control_task, "control", 4096, NULL, tskIDLE_PRIORITY + 1, nullptr);
         if (task_result != pdPASS ) {
             ESP_LOGE(TAG, "Error occurred during send task creation...");
             return ESP_FAIL;
@@ -468,7 +430,16 @@ namespace clab::plugins {
 
         }
 
-        if (alias_string.starts_with(rule_prefix)) {
+        if (alias_string.starts_with("custom")) {
+#if CONFIG_MQTT_PROTOCOL_5
+            result = custom_command_save(alias_string, {payload, payload_size});
+            if (result != ESP_OK) {
+                ESP_LOGW(TAG, "Unable to save custom command: %s", esp_err_to_name(result));
+                return;
+            }
+            prop_is_ok = true;
+#endif
+        } else if (alias_string.starts_with(rule_prefix)) {
             size_t idx = 0;
             if (!try_get_slot(std::string_view(alias_string).substr(rule_prefix.size()), CONFIG_IOT_CRULE_MAX, idx)) {
                 ESP_LOGW(TAG, "Ignoring property write for an invalid rule slot");
@@ -565,6 +536,12 @@ namespace clab::plugins {
         auto cmd_string = extract_from_topic(topic, 4);
         if (cmd_string.empty())
             return;
+        if (cmd_string == "custom") {
+#if CONFIG_MQTT_PROTOCOL_5
+            custom_command_execute({payload, payload_size});
+#endif
+            return;
+        }
 
         ESP_LOGI(TAG, "Received cmd: %s", cmd_string.c_str());
         
@@ -600,10 +577,10 @@ namespace clab::plugins {
         }
         else if (cmd_string.compare("refresh") == 0) {
             ESP_LOGI(TAG, "Starting latch refresh sequence...");
-            result = clab::iot_services::io_latch_refresh();
+            result = clab::iot_services::ctrl_refresh_latches();
             if (result != ESP_OK) {
                 ESP_LOGE(TAG, "Error during latch refresh: %s", esp_err_to_name(result));
-                return;
+                ack = false;
             }
         }
         else if (cmd_string.compare("query") == 0) {
@@ -638,6 +615,15 @@ namespace clab::plugins {
                     const uint8_t limits[] = {CONFIG_IOT_PROGRAM_MAX};
                     property_found = mbedtls_base64_encode(property_buffer, sizeof(property_buffer),
                             &out_size, limits, sizeof(limits)) == 0;
+                } else if (alias.starts_with("custom")) {
+#if CONFIG_MQTT_PROTOCOL_5
+                    result = custom_command_read(alias, property_buffer, sizeof(property_buffer), out_size);
+                    if (result != ESP_OK && result != ESP_ERR_NVS_NOT_FOUND) {
+                        ESP_LOGW(TAG, "Unable to read custom command property: %s", esp_err_to_name(result));
+                        return;
+                    }
+                    property_found = result == ESP_OK;
+#endif
                 } else if ((!alias.starts_with(rule_prefix) ||
                             try_get_slot(alias.substr(rule_prefix.size()), CONFIG_IOT_CRULE_MAX, slot)) &&
                            (!alias.starts_with(program_prefix) ||

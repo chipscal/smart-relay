@@ -64,10 +64,8 @@ static void run_network(void *arg) {
         }
     }
 
-    clab::plugins::comm_mqtt_client_start(broker_address, broker_port);
-    vTaskDelay(pdMS_TO_TICKS(5000));
-
     ESP_ERROR_CHECK(clab::plugins::control_plugin());
+    ESP_ERROR_CHECK(clab::plugins::comm_mqtt_client_start(broker_address, broker_port));
 
     if (is_local_broker) {
         const auto result = clab::plugins::mqtt_bridge_start();
@@ -75,12 +73,37 @@ static void run_network(void *arg) {
             ESP_LOGW(MAIN_APP_TAG, "Cannot start the remote MQTT bridge: %s", esp_err_to_name(result));
     }
 
+    const TickType_t periodic_ticks = pdMS_TO_TICKS(CONFIG_MAIN_LOOP_INTERVAL_MILLIS);
+    const TickType_t retry_ticks = pdMS_TO_TICKS(CONFIG_CONTROL_LOOP_INTERVAL_MILLIS);
+    auto last_periodic = xTaskGetTickCount();
+    auto last_pulse_save = last_periodic;
+    bool pending = false;
     while (true) {
-        vTaskDelay(pdMS_TO_TICKS(CONFIG_MAIN_LOOP_INTERVAL_MILLIS));
-
+        const auto before_wait = xTaskGetTickCount();
+        const auto elapsed = before_wait - last_periodic;
+        const auto until_periodic = elapsed < periodic_ticks ? periodic_ticks - elapsed : 0;
+        const auto pulse_elapsed = before_wait - last_pulse_save;
+        const auto until_pulse_save = pulse_elapsed < retry_ticks ? retry_ticks - pulse_elapsed : 0;
+        const auto wait = until_pulse_save < until_periodic ? until_pulse_save : until_periodic;
+        pending |= ulTaskNotifyTake(pdTRUE, wait) != 0;
+        const auto now = xTaskGetTickCount();
+        const bool periodic_due = now - last_periodic >= periodic_ticks;
+        if (periodic_due)
+            last_periodic = now;
+        if (!pending && !periodic_due) {
+            if (now - last_pulse_save >= retry_ticks) {
+                clab::iot_services::io_save_pulse_counts();
+                last_pulse_save = now;
+            }
+            continue;
+        }
         const auto result = clab::plugins::comm_pub_telemetry();
+        last_pulse_save = now;
         if (result != ESP_OK) {
-            ESP_LOGE(MAIN_APP_TAG, "Cannot publish periodic telemetry: %s", esp_err_to_name(result));
+            ESP_LOGE(MAIN_APP_TAG, "Cannot publish telemetry: %s", esp_err_to_name(result));
+        } else if (pending) {
+            ESP_LOGI(MAIN_APP_TAG, "Published telemetry after an output change");
+            pending = false;
         }
     }
 }

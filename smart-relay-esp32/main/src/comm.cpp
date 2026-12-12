@@ -15,6 +15,7 @@
 #include <array>
 #include <charconv>
 #include <unordered_map>
+#include <vector>
 
 #include "iot_services/iot_services.h"
 #include "iot_services/io_service.h"
@@ -25,6 +26,9 @@
 
 #include "mosq_broker_c_api.h"
 #include "mqtt_client.h"
+#if CONFIG_MQTT_PROTOCOL_5
+#include "mqtt5_client.h"
+#endif
 
 #include "lwip/err.h"
 #include "lwip/inet.h"
@@ -126,11 +130,32 @@ namespace clab::plugins {
         ESP_LOGD(TAG, "Event dispatched from event loop base=%s, event_id=%" PRIi32 "", base, event_id);
         esp_mqtt_event_handle_t event = static_cast<esp_mqtt_event_handle_t>(event_data);
         esp_mqtt_client_handle_t client = event->client;
-        int msg_id;
         switch ((esp_mqtt_event_id_t)event_id) {
-        case MQTT_EVENT_CONNECTED:
+        case MQTT_EVENT_CONNECTED: {
             ESP_LOGI(TAG, "MQTT_EVENT_CONNECTED");
+            if (comm_callbacks.empty())
+                break;
+
+            std::vector<esp_mqtt_topic_t> subscriptions;
+            subscriptions.reserve(comm_callbacks.size());
+            for (const auto &subscription : comm_callbacks)
+                subscriptions.push_back({subscription.first.c_str(), 0});
+
+#if CONFIG_MQTT_PROTOCOL_5
+            // A live retained publish must keep its retain bit so it cannot execute a custom command.
+            static constexpr esp_mqtt5_subscribe_property_config_t options {
+                .retain_as_published_flag = true,
+            };
+            const auto result = esp_mqtt5_client_set_subscribe_property(client, &options);
+            if (result != ESP_OK) {
+                ESP_LOGE(TAG, "Unable to set subscription options: %s", esp_err_to_name(result));
+                break;
+            }
+#endif
+            if (esp_mqtt_client_subscribe_multiple(client, subscriptions.data(), subscriptions.size()) < 0)
+                ESP_LOGE(TAG, "Unable to subscribe to device topics");
             break;
+        }
         case MQTT_EVENT_DISCONNECTED:
             ESP_LOGI(TAG, "MQTT_EVENT_DISCONNECTED");
             break;
@@ -154,7 +179,7 @@ namespace clab::plugins {
                     (event->current_data_offset != 0 || event->data_len != event->total_data_len))
                 break;
 
-            if ((topic.ends_with("/enabled") || topic.ends_with("/delete")) &&
+            if ((topic.ends_with("/enabled") || topic.ends_with("/delete") || topic.ends_with("/cmd/custom/exec")) &&
                     (event->retain || event->current_data_offset != 0 || event->data_len != event->total_data_len))
                 break;
 
@@ -201,6 +226,9 @@ namespace clab::plugins {
                 }
             }
         };
+#if CONFIG_MQTT_PROTOCOL_5
+        mqtt_cfg.session.protocol_ver = MQTT_PROTOCOL_V_5;
+#endif
 
         comm_mqtt_client_handle = esp_mqtt_client_init(&mqtt_cfg);
         if (comm_mqtt_client_handle == NULL) {
@@ -267,19 +295,9 @@ namespace clab::plugins {
     }
 
     esp_err_t comm_sub_message(const char *topic, comm_message_callback_t callback) {
-        if (!comm_callbacks.contains(topic)) {
-
-            int msg_id = esp_mqtt_client_subscribe(comm_mqtt_client_handle, topic, 0);
-            if (msg_id < 0) {
-                ESP_LOGE(TAG, "Error occurred during subscribe: %s", topic);
-                return ESP_FAIL;
-            }
-
-            comm_callbacks[topic] = callback;
-            return ESP_OK;
-        }
-
-        return ESP_ERR_NOT_ALLOWED;
+        if (comm_mqtt_client_handle != nullptr)
+            return ESP_ERR_INVALID_STATE;
+        return comm_callbacks.emplace(topic, callback).second ? ESP_OK : ESP_ERR_NOT_ALLOWED;
     }
 
     static void discovery_server_task(void *params) {

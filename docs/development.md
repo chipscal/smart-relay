@@ -152,6 +152,35 @@ On Windows or Android, connect to the LAN broker and open a test relay after it 
 
 The reference R1 has no latches, so **Refresh latch outputs** should be absent. On a board reporting latch outputs, use unloaded outputs, confirm **Refresh latch outputs**, and expect the relay to acknowledge the command and reapply the latch state. Check that a missing reply yields a confirmation timeout.
 
+### Timed MQTT command bench verification
+
+Build and flash the firmware with ESP-IDF 5.5.4 and MQTT 5 support. Use a broker that supports MQTT 5, an unloaded relay output, zero start and stop delays, and no competing output requests. From Bash with Mosquitto clients, replace the broker and UID placeholders. Start the monitor in one shell.
+
+```bash
+broker='<broker>'
+device='/dev/<relay-uid>'
+mosquitto_sub -h "$broker" -t "$device/#" -v
+```
+
+In another Bash shell, set the same variables, query the capability, configure slots 0 and 7 for relay output 0, and send an invocation.
+
+```bash
+broker='<broker>'
+device='/dev/<relay-uid>'
+mosquitto_pub -h "$broker" -t "$device/cmd/query/exec" -m 'AAAAAGN1c3RvbV9saW1pdHM='
+mosquitto_pub -h "$broker" -t "$device/prop/custom0/desired" -m 'cgD6AAAA'
+mosquitto_pub -h "$broker" -t "$device/prop/custom7/desired" -m 'cgDcBQAA'
+mosquitto_pub -h "$broker" -t "$device/cmd/custom/exec" -m '73a1d2b09f78426caef1375b1d0832ee|custom0'
+```
+
+- Expect `custom_limits/value` and both definition echoes. Measure a pulse of approximately 250 ms, allowing for scheduler resolution. Re-send the same ID within 60 seconds and expect `duplicate` with no second pulse.
+- Invoke `custom7` with a fresh ID and expect approximately 1.5 seconds. Send a distinct invocation to the same output while that pulse is active and expect `busy` with no extension. Repeat with a concurrent rule or override and verify that expiry releases only the timed request.
+- Try writing to `custom8` or saving an invalid output or duration. Expect no write echo and verify the previous saved definition by querying it. Execute `custom8` with a fresh ID and expect `invalid`.
+- Use a fresh ID and the retained flag for one test publish. The online relay should stay idle and ignore the retained message again after reconnecting. Clear the retained test frame with `mosquitto_pub -h "$broker" -t "$device/cmd/custom/exec" -r -n`. Verify ordinary commands and a new non-retained custom invocation work after reconnect.
+- Reboot during a longer pulse using the managed restart command. Verify the transient pulse does not resume, the definitions remain queryable, and a fresh invocation works. Repeat during an MQTT interruption and check that the running pulse still ends on schedule. Measure both transitions at the output when a slow broker coalesces telemetry.
+
+On a board with latch outputs, use unloaded outputs and a logic analyzer. Configure a timed command for latch 0. With zero start and stop delays and the latch initially low, expect a positive strobe of the configured board width, then the requested hold time measured from the end of that strobe to the start of the negative strobe. Repeat with the latch already high under a fixed request. Expect no new positive strobe and verify the latch stays high when the timed request expires. Also make a relay deadline fall inside a latch strobe and verify the relay can turn off before that strobe ends. Use a latch refresh and a managed restart to verify the driver completes the strobes and restores only the saved steady states.
+
 ## Firmware boot smoke test
 
 [`pytest_smart_relay.py`](../smart-relay-esp32/pytest_smart_relay.py) observes the normal Smart Relay firmware over serial. Use one Smart Relay WiFi R1 rev. 0.1 with an ESP32-S3, its programmable serial connection, normal info-level boot logs, and disconnected output loads. Close any serial monitor that has the port open. The test works with or without a saved Wi-Fi profile and needs no broker, BLE scanner, or second board.
