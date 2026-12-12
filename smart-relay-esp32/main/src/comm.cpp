@@ -264,13 +264,13 @@ namespace clab::plugins {
         return ESP_OK;
     }
 
-    esp_err_t comm_pub_telemetry() {
+    esp_err_t comm_pub_telemetry(bool save_pulses) {
         constexpr size_t timestamp_size = sizeof(uint32_t);
         constexpr size_t report_size = clab::iot_services::io_buffer_report_size;
         constexpr char model_name[] = MODEL_NAME;
         uint8_t frame[timestamp_size + report_size + sizeof(model_name)];
 
-        esp_err_t result = clab::iot_services::io_buffer_report(frame + timestamp_size, report_size, true);
+        esp_err_t result = clab::iot_services::io_buffer_report(frame + timestamp_size, report_size, save_pulses);
         if (result != ESP_OK) {
             return result;
         }

@@ -173,6 +173,90 @@ namespace clab::iot_services {
     float           esp32_io_analog_voltage_get(uint8_t input, float scale);
     float           esp32_io_temperature_get(uint8_t input);
 
+    static constexpr int64_t input_sample_us = 10000;
+    static constexpr int64_t digital_debounce_us = 20000;
+    static_assert(io_n_digital <= 32);
+
+    static esp_timer_handle_t input_timer;
+    static TaskHandle_t input_listener;
+    static bool sampling_inputs;
+    static std::atomic<uint32_t> filtered_digital;
+    static uint32_t candidate_digital;
+    static std::array<int64_t, io_n_digital> digital_changed_at;
+    static std::array<uint16_t, io_n_pulse> previous_pulses;
+
+    static uint32_t sample_digital_inputs() {
+        uint32_t mask = 0;
+        for (size_t k = 0; k < io_n_digital; ++k)
+            if (esp32_io_digital_get(k))
+                mask |= uint32_t{1} << k;
+        return mask;
+    }
+
+    static void sample_inputs(void *) {
+        // Never block the shared ESP timer task on an I/O operation.
+        if (xSemaphoreTake(io_mutex, 0) != pdTRUE)
+            return;
+        if (!sampling_inputs) {
+            xSemaphoreGive(io_mutex);
+            return;
+        }
+
+        const auto now = esp_timer_get_time();
+        const auto raw = sample_digital_inputs();
+        const auto previous = filtered_digital.load(std::memory_order_relaxed);
+        auto stable = previous;
+        for (size_t k = 0; k < io_n_digital; ++k) {
+            const auto bit = uint32_t{1} << k;
+            if ((raw ^ candidate_digital) & bit)
+                digital_changed_at[k] = now;
+            if (((raw ^ stable) & bit) && now - digital_changed_at[k] >= digital_debounce_us)
+                stable ^= bit;
+        }
+        candidate_digital = raw;
+        filtered_digital.store(stable, std::memory_order_relaxed);
+
+        bool changed = stable != previous;
+        for (size_t k = 0; k < previous_pulses.size(); ++k) {
+            const auto count = esp32_io_pulse_get(k);
+            changed |= previous_pulses[k] != count;
+            previous_pulses[k] = count;
+        }
+        const auto listener = input_listener;
+        xSemaphoreGive(io_mutex);
+        if (changed && listener)
+            xTaskNotifyGive(listener);
+    }
+
+    static esp_err_t start_input_sampling() {
+        candidate_digital = sample_digital_inputs();
+        filtered_digital.store(candidate_digital, std::memory_order_relaxed);
+        digital_changed_at.fill(esp_timer_get_time());
+        for (size_t k = 0; k < previous_pulses.size(); ++k)
+            previous_pulses[k] = esp32_io_pulse_get(k);
+
+        if (io_n_digital == 0 && io_n_pulse == 0)
+            return ESP_OK;
+
+        const esp_timer_create_args_t config {
+            .callback = sample_inputs,
+            .name = "io_inputs",
+            .skip_unhandled_events = true,
+        };
+        auto result = esp_timer_create(&config, &input_timer);
+        if (result != ESP_OK)
+            return result;
+
+        sampling_inputs = true;
+        result = esp_timer_start_periodic(input_timer, input_sample_us);
+        if (result != ESP_OK) {
+            sampling_inputs = false;
+            esp_timer_delete(input_timer);
+            input_timer = nullptr;
+        }
+        return result;
+    }
+
     esp_err_t io_init(des_status_t *restored_outputs) {
         ESP_LOGI(TAG, "Starting up I/O interfaces...");
         esp_err_t result;
@@ -318,11 +402,21 @@ namespace clab::iot_services {
             }
         #endif
 
-        return ESP_OK;
+        return start_input_sampling();
     }
 
     esp_err_t io_deinit() {
         ESP_LOGI(TAG, "Closing up I/O interfaces...");
+
+        if (input_timer) {
+            esp_timer_stop(input_timer);
+            xSemaphoreTake(io_mutex, portMAX_DELAY);
+            sampling_inputs = false;
+            input_listener = nullptr;
+            xSemaphoreGive(io_mutex);
+            esp_timer_delete(input_timer);
+            input_timer = nullptr;
+        }
 
         esp_err_t result = esp32_io_pulse_deinit();
         if (result != ESP_OK) {
@@ -432,7 +526,14 @@ namespace clab::iot_services {
     }
 
     bool io_digital_input_status(uint8_t input) {
-        return esp32_io_digital_get(input);
+        return input < io_n_digital &&
+                (filtered_digital.load(std::memory_order_relaxed) & (uint32_t{1} << input)) != 0;
+    }
+
+    void io_set_input_listener(TaskHandle_t listener) {
+        xSemaphoreTake(io_mutex, portMAX_DELAY);
+        input_listener = listener;
+        xSemaphoreGive(io_mutex);
     }
 
     uint16_t io_pulse_status(uint8_t input) {
@@ -525,11 +626,7 @@ namespace clab::iot_services {
         memcpy(&(buffer[12]), &relay, sizeof(uint32_t));
 
         // Digital inputs
-        uint32_t digital = 0;
-        for (int k = 0; k < digital_in.size(); k++) {
-            if (esp32_io_digital_get(k))
-                digital |= (1 << k);
-        }
+        auto digital = filtered_digital.load(std::memory_order_relaxed);
         if (!clab::iot_services::is_little_endian())
             digital = clab::iot_services::swap_uint32(digital);
         memcpy(&(buffer[16]), &digital, sizeof(uint32_t));
@@ -654,11 +751,12 @@ namespace clab::iot_services {
 
     ///-------------------------- private implementation:
     uint16_t esp32_io_pulse_get(uint8_t pulse) {
-        if (pulse > pulse_in.size()) {
+        if (pulse >= pulse_in.size()) {
             ESP_LOGE(TAG, "P[%d] outside of bounds, ignoring...", pulse);
             return 0;
         }
-        return irq_counts[pulse_in[pulse]];
+        const auto count = irq_counts.find(pulse_in[pulse]);
+        return count == irq_counts.end() ? 0 : count->second.load(std::memory_order_relaxed);
     }
 
     esp_err_t esp32_io_pulse_save(uint8_t pulse, uint16_t value) {

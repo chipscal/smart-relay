@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include "pinout.h"
 
@@ -98,11 +100,14 @@ namespace clab::iot_services
     /// @brief De-energize both latch pins and record the completed logical state.
     esp_err_t   io_latch_strobe_end(uint8_t latch, bool status);
 
-    /// @brief Check actual digital input status.
+    /// @brief Read the filtered digital input status with the board polarity applied.
     /// @param input channel,
     /// @return actual status.
     /// @note this function is thread safe.
     bool        io_digital_input_status(uint8_t input);
+
+    /// @brief Notify the given task when a filtered digital level or accepted pulse count changes.
+    void        io_set_input_listener(TaskHandle_t listener);
 
     /// @brief Get actual pulse counter
     /// @param input channel

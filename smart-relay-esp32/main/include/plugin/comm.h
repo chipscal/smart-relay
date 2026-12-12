@@ -33,8 +33,9 @@ namespace clab::plugins {
     esp_err_t comm_pub_message(const char *topic, const uint8_t *payload, size_t payload_size);
 
     /// @brief Read the current I/O and publish a complete telemetry frame over MQTT.
+    /// @param save_pulses Save the pulse counters when their persistence interval is due.
     /// @return ESP_OK on success.
-    esp_err_t comm_pub_telemetry();
+    esp_err_t comm_pub_telemetry(bool save_pulses);
 
     /// @brief Register a topic subscription before starting the MQTT client.
     /// @param topic to subscribe
