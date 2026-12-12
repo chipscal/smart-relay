@@ -48,7 +48,11 @@ Periodic telemetry and output-change telemetry use the same frame on `/dev/{uid}
 | From byte 24 | `uint16` readings in channel order, grouped by current (µA), voltage (mV), pulse count, and temperature (hundredths of a kelvin). Group lengths come from the header counts. |
 | After the readings | Model name bytes, including the terminating NUL. |
 
-`MAIN_LOOP_INTERVAL_MILLIS` controls periodic publishing. The control task wakes the network task when it detects a relay or latch output change. The network task publishes a fresh snapshot and retries after a failure at the control interval. Changes while a publish is in progress can share the next snapshot. Both paths include the timestamp field, I/O report, and model name. On a zero timestamp, the app uses receipt time for the readings and reports that it is waiting for the relay clock in the program editor.
+`MAIN_LOOP_INTERVAL_MILLIS` controls periodic publishing. Relay or latch changes, filtered digital input changes, and changes in accepted pulse counts wake the same network task. The network task publishes a fresh snapshot and retries after a failure at the control interval. Both paths include the timestamp field, I/O report, and model name. On a zero timestamp, the app uses receipt time for the readings and reports that it is waiting for the relay clock in the program editor.
+
+The I/O sampler runs every 10 ms and starts from the current input levels and restored pulse counts. Digital levels use board polarity and require 20 ms of observed stability before appearing in telemetry. Detection usually takes up to about 30 ms before report generation, subject to timer scheduling and I/O lock availability. Pulse counts retain the configured per-channel filter and are compared as unsigned 16-bit counters, including when a counter wraps. The pulse filter governs the count even on a pin also reported as a digital input.
+
+A frame carries the latest snapshot. Multiple changes during report generation, MQTT blockage, or reconnect can coalesce. A short digital transition may be missed between samples or filtered out. QoS 0 can lose complete reports. The firmware does not queue a history of input transitions for replay.
 
 The payload layout comes from [the shared publisher](../smart-relay-esp32/main/src/comm.cpp), [the I/O report writer](../smart-relay-esp32/components/iot_services/src/io_service.cpp), and [the app decoder](../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs).
 

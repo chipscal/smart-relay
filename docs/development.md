@@ -152,6 +152,22 @@ On Windows or Android, connect to the LAN broker and open a test relay after it 
 
 The reference R1 has no latches, so **Refresh latch outputs** should be absent. On a board reporting latch outputs, use unloaded outputs, confirm **Refresh latch outputs**, and expect the relay to acknowledge the command and reapply the latch state. Check that a missing reply yields a confirmation timeout.
 
+### Input change telemetry bench verification
+
+Build and flash the firmware with ESP-IDF 5.5.4. Use a Smart Relay WiFi R1 rev. 0.1 and a local MQTT broker. From Bash with Mosquitto clients, replace the broker and UID placeholders and monitor the report times:
+
+```bash
+broker='<broker>'
+device='/dev/<relay-uid>'
+mosquitto_sub -h "$broker" -t "$device/telem" -v |
+  while IFS= read -r frame; do printf '%s %s\n' "$(date '+%H:%M:%S.%3N')" "$frame"; done
+```
+
+- Observe the idle cadence. Press and hold a button on a digital-only input for at least 100 ms, then release it. Expect a report on each filtered change without waiting for the periodic interval. Check the logical level in the app.
+- On the shared digital and pulse input, generate two falling edges inside the configured pulse filter interval. The first accepted falling edge increments the pulse count. The second leaves it unchanged even if the corresponding digital level changes. After the interval elapses, expect another accepted count.
+- Change an output and an input close together. Verify the app receives the latest levels and count. Interrupt MQTT during a series of input changes, then reconnect and verify the latest values arrive without a burst replaying the intermediate transitions.
+- Reboot and check that restoring a pulse count and sampling the initial digital levels do not trigger extra change reports. Verify normal periodic reporting and the next input change still work.
+
 ### Timed MQTT command bench verification
 
 Build and flash the firmware with ESP-IDF 5.5.4 and MQTT 5 support. Use a broker that supports MQTT 5, an unloaded relay output, zero start and stop delays, and no competing output requests. From Bash with Mosquitto clients, replace the broker and UID placeholders. Start the monitor in one shell.

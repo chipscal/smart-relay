@@ -66,6 +66,7 @@ static void run_network(void *arg) {
 
     ESP_ERROR_CHECK(clab::plugins::control_plugin());
     ESP_ERROR_CHECK(clab::plugins::comm_mqtt_client_start(broker_address, broker_port));
+    clab::iot_services::io_set_input_listener(xTaskGetCurrentTaskHandle());
 
     if (is_local_broker) {
         const auto result = clab::plugins::mqtt_bridge_start();
@@ -88,21 +89,21 @@ static void run_network(void *arg) {
         pending |= ulTaskNotifyTake(pdTRUE, wait) != 0;
         const auto now = xTaskGetTickCount();
         const bool periodic_due = now - last_periodic >= periodic_ticks;
+        const bool save_pulses = now - last_pulse_save >= retry_ticks;
         if (periodic_due)
             last_periodic = now;
+        if (save_pulses)
+            last_pulse_save = now;
         if (!pending && !periodic_due) {
-            if (now - last_pulse_save >= retry_ticks) {
+            if (save_pulses)
                 clab::iot_services::io_save_pulse_counts();
-                last_pulse_save = now;
-            }
             continue;
         }
-        const auto result = clab::plugins::comm_pub_telemetry();
-        last_pulse_save = now;
+        const auto result = clab::plugins::comm_pub_telemetry(save_pulses);
         if (result != ESP_OK) {
             ESP_LOGE(MAIN_APP_TAG, "Cannot publish telemetry: %s", esp_err_to_name(result));
         } else if (pending) {
-            ESP_LOGI(MAIN_APP_TAG, "Published telemetry after an output change");
+            ESP_LOGI(MAIN_APP_TAG, "Published telemetry after an I/O change");
             pending = false;
         }
     }
