@@ -7,6 +7,10 @@
 
     <common:EditorWidthConverter x:Key="EditorWidthConverter" />
 
+    <Style x:Key="DeviceSlotPrimaryText" TargetType="Label">
+        <Setter Property="FontSize" Value="{OnIdiom Phone=17, Default=20}" />
+    </Style>
+
     <Style x:Key="DeviceEditorLayout" TargetType="VerticalStackLayout">
         <Setter Property="Grid.Row" Value="1" />
         <Setter Property="Grid.ColumnSpan" Value="3" />

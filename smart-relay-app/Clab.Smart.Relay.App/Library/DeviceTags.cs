@@ -415,6 +415,15 @@ public enum DeviceTags
     #endregion
     RULE_LIMITS,
     PROGRAM_LIMITS,
+    CUSTOM_LIMITS,
+    CUSTOM0,
+    CUSTOM1,
+    CUSTOM2,
+    CUSTOM3,
+    CUSTOM4,
+    CUSTOM5,
+    CUSTOM6,
+    CUSTOM7,
 }
 
 public static class DevicePropertyUtils
@@ -824,6 +833,8 @@ public static class DevicePropertyUtils
             DeviceTags.OVERRIDE  => "over",
             DeviceTags.RULE_LIMITS => "rule_limits",
             DeviceTags.PROGRAM_LIMITS => "program_limits",
+            DeviceTags.CUSTOM_LIMITS => "custom_limits",
+            >= DeviceTags.CUSTOM0 and <= DeviceTags.CUSTOM7 => $"custom{tag - DeviceTags.CUSTOM0}",
             _ => throw new ArgumentOutOfRangeException(tag.ToString())
         };
     }
@@ -1220,7 +1231,8 @@ public static class DevicePropertyUtils
     {
         return tag switch
         {
-            DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS => true,
+            DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS or DeviceTags.CUSTOM_LIMITS => true,
+            >= DeviceTags.CUSTOM0 and <= DeviceTags.CUSTOM7 => true,
             DeviceTags.RULE1 or
             DeviceTags.RULE2 or
             DeviceTags.RULE3 or

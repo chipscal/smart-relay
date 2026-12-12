@@ -181,6 +181,12 @@ mosquitto_pub -h "$broker" -t "$device/cmd/custom/exec" -m '73a1d2b09f78426caef1
 
 On a board with latch outputs, use unloaded outputs and a logic analyzer. Configure a timed command for latch 0. With zero start and stop delays and the latch initially low, expect a positive strobe of the configured board width, then the requested hold time measured from the end of that strobe to the start of the negative strobe. Repeat with the latch already high under a fixed request. Expect no new positive strobe and verify the latch stays high when the timed request expires. Also make a relay deadline fall inside a latch strobe and verify the relay can turn off before that strobe ends. Use a latch refresh and a managed restart to verify the driver completes the strobes and restores only the saved steady states.
 
+#### Verify the Commands section in the app
+
+On Windows and Android, open a live relay running firmware with timed command support. Keep the output unloaded, with zero start and stop delays. In **Commands**, add a definition for R1 with a duration of 250 ms and a second definition of 1,500 ms. Edit the second duration, cancel one edit, and reopen the device to check the confirmed definitions. On Windows, resize the window across the layout breakpoint and check that Commands stays above Rules. In the narrow layout, verify that each **+** button stays fully visible and that the Commands, Rules, and Programs number badges and card edges line up.
+
+Execute each definition and check the relay and per-card result. Tap **Execute** repeatedly while its acknowledgment is pending and monitor the command topic for a single invocation. Invoke the other command on the same output while it is active and expect a busy rejection. Interrupt MQTT while waiting for a response, then reconnect. Verify that cached devices offer no command controls until fresh telemetry and capabilities arrive. Repeat with firmware that has no timed command capability and expect the Commands section to be hidden and no slot queries.
+
 ## Firmware boot smoke test
 
 [`pytest_smart_relay.py`](../smart-relay-esp32/pytest_smart_relay.py) observes the normal Smart Relay firmware over serial. Use one Smart Relay WiFi R1 rev. 0.1 with an ESP32-S3, its programmable serial connection, normal info-level boot logs, and disconnected output loads. Close any serial monitor that has the port open. The test works with or without a saved Wi-Fi profile and needs no broker, BLE scanner, or second board.
