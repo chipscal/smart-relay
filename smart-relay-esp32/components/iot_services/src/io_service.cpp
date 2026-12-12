@@ -174,14 +174,16 @@ namespace clab::iot_services {
     float           esp32_io_temperature_get(uint8_t input);
 
     static constexpr int64_t input_sample_us = 10000;
-    static constexpr int64_t digital_debounce_us = 20000;
+    static constexpr int64_t digital_debounce_us = int64_t{CONFIG_IOT_DIGITAL_DEBOUNCE_MS} * 1000;
     static_assert(io_n_digital <= 32);
 
     static esp_timer_handle_t input_timer;
     static TaskHandle_t input_listener;
+    static void (*digital_edge_listener)(uint32_t, uint32_t, uint32_t, int64_t);
     static bool sampling_inputs;
     static std::atomic<uint32_t> filtered_digital;
     static uint32_t candidate_digital;
+    static int64_t last_input_sample_us;
     static std::array<int64_t, io_n_digital> digital_changed_at;
     static std::array<uint16_t, io_n_pulse> previous_pulses;
 
@@ -203,12 +205,14 @@ namespace clab::iot_services {
         }
 
         const auto now = esp_timer_get_time();
+        const bool sampling_gap = now - last_input_sample_us > 2 * input_sample_us;
+        last_input_sample_us = now;
         const auto raw = sample_digital_inputs();
         const auto previous = filtered_digital.load(std::memory_order_relaxed);
         auto stable = previous;
         for (size_t k = 0; k < io_n_digital; ++k) {
             const auto bit = uint32_t{1} << k;
-            if ((raw ^ candidate_digital) & bit)
+            if (sampling_gap || ((raw ^ candidate_digital) & bit))
                 digital_changed_at[k] = now;
             if (((raw ^ stable) & bit) && now - digital_changed_at[k] >= digital_debounce_us)
                 stable ^= bit;
@@ -223,7 +227,10 @@ namespace clab::iot_services {
             previous_pulses[k] = count;
         }
         const auto listener = input_listener;
+        const auto edge_listener = digital_edge_listener;
         xSemaphoreGive(io_mutex);
+        if (stable != previous && edge_listener)
+            edge_listener(stable & ~previous, previous & ~stable, stable, now);
         if (changed && listener)
             xTaskNotifyGive(listener);
     }
@@ -231,7 +238,8 @@ namespace clab::iot_services {
     static esp_err_t start_input_sampling() {
         candidate_digital = sample_digital_inputs();
         filtered_digital.store(candidate_digital, std::memory_order_relaxed);
-        digital_changed_at.fill(esp_timer_get_time());
+        last_input_sample_us = esp_timer_get_time();
+        digital_changed_at.fill(last_input_sample_us);
         for (size_t k = 0; k < previous_pulses.size(); ++k)
             previous_pulses[k] = esp32_io_pulse_get(k);
 
@@ -413,6 +421,7 @@ namespace clab::iot_services {
             xSemaphoreTake(io_mutex, portMAX_DELAY);
             sampling_inputs = false;
             input_listener = nullptr;
+            digital_edge_listener = nullptr;
             xSemaphoreGive(io_mutex);
             esp_timer_delete(input_timer);
             input_timer = nullptr;
@@ -533,6 +542,12 @@ namespace clab::iot_services {
     void io_set_input_listener(TaskHandle_t listener) {
         xSemaphoreTake(io_mutex, portMAX_DELAY);
         input_listener = listener;
+        xSemaphoreGive(io_mutex);
+    }
+
+    void io_set_digital_edge_listener(void (*listener)(uint32_t, uint32_t, uint32_t, int64_t)) {
+        xSemaphoreTake(io_mutex, portMAX_DELAY);
+        digital_edge_listener = listener;
         xSemaphoreGive(io_mutex);
     }
 

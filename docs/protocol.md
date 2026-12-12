@@ -50,7 +50,7 @@ Periodic telemetry and output-change telemetry use the same frame on `/dev/{uid}
 
 `MAIN_LOOP_INTERVAL_MILLIS` controls periodic publishing. Relay or latch changes, filtered digital input changes, and changes in accepted pulse counts wake the same network task. The network task publishes a fresh snapshot and retries after a failure at the control interval. Both paths include the timestamp field, I/O report, and model name. On a zero timestamp, the app uses receipt time for the readings and reports that it is waiting for the relay clock in the program editor.
 
-The I/O sampler runs every 10 ms and starts from the current input levels and restored pulse counts. Digital levels use board polarity and require 20 ms of observed stability before appearing in telemetry. Detection usually takes up to about 30 ms before report generation, subject to timer scheduling and I/O lock availability. Pulse counts retain the configured per-channel filter and are compared as unsigned 16-bit counters, including when a counter wraps. The pulse filter governs the count even on a pin also reported as a digital input.
+The I/O sampler runs every 10 ms and starts from the current input levels and restored pulse counts. Digital levels use board polarity and require the stability interval set by `CONFIG_IOT_DIGITAL_DEBOUNCE_MS` before updating telemetry or evaluating a Reaction. The default is 80 ms for both edges. A sampling gap longer than two periods restarts the stability check. Pulse counts retain the configured per-channel filter and are compared as unsigned 16-bit counters, including when a counter wraps. The pulse filter governs the count even on a pin also reported as a digital input.
 
 A frame carries the latest snapshot. Multiple changes during report generation, MQTT blockage, or reconnect can coalesce. A short digital transition may be missed between samples or filtered out. QoS 0 can lose complete reports. The firmware does not queue a history of input transitions for replay.
 
@@ -89,6 +89,16 @@ The app checks the program slot before publishing to `/desired`. The firmware ac
 Program records contain `{start,end,duration,idle}[outputs]`. Start and end are UTC Unix timestamps. Duration and idle are in seconds. The four fields are unsigned 32-bit decimal integers. Each output must be a relay or latch index supported by the board. The firmware validates this format on write and when reading a stored record. The program can request outputs from start inclusive to end exclusive. It first requests its outputs at start and stops at start plus duration, or at end if end comes first. With zero idle it runs once. With positive idle the cycle repeats every duration plus idle seconds measured from start. The first idle second is exactly at the duration boundary of each cycle. Zero duration never requests an output. I/O delays, rule requests, and overrides still affect the physical output.
 
 The app edits and displays start and end in the current local time zone and converts those times to UTC for the wire. It rejects a newly selected local time that is skipped or occurs twice during a clock change. An unchanged saved time keeps its original UTC timestamp, including seconds.
+
+### Reactions
+
+Reactions use separate aliases `react0` through the limit reported by `react_limits`. The capability reply is three Base64-encoded bytes in order: format version (1), slot count, and condition count. The dimensions come from `CONFIG_IOT_REACTION_MAX` and `CONFIG_IOT_REACTION_SIZE`, which default to eight Reactions and four conditions per Reaction.
+
+A version 1 test definition is a Base64-encoded body of the form `{d[0]^;;;}`. Keep exactly the reported number of semicolon-separated condition slots, including empty slots. Each definition has one local digital edge, written `^` for rising or `v` for falling, without a threshold or target UID. Other populated slots can check the local digital level at the time of the edge using `=0`, `=1`, `!0`, or `!1`, without a target UID. For example, `{d[0]^;d[1]=1;;}` matches a rise on the first input if the second input is high in that same filtered snapshot.
+
+Use the existing desired/value query flow and property lifecycle topics to configure, pause, resume, or delete a Reaction. A matching local edge produces a firmware log entry. Command dispatch is tracked in #60. The existing `ruleX` records still require a source UID and retain their level-based behavior.
+
+The sampler establishes initial filtered levels and enqueues later changes directly on the same board. Events observed before a definition was edited or re-enabled are ignored for that definition. MQTT telemetry is outside the edge path. If the event queue fills, the firmware drops new transitions and logs the count.
 
 ### Timed output commands
 

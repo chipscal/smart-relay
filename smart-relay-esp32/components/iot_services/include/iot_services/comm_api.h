@@ -287,7 +287,9 @@ namespace clab::iot_services
         GTE         = 'g',
         LT          = '<',
         LTE         = 'l',
-        CHANGE      = '?'
+        CHANGE      = '?',
+        RISING      = '^',
+        FALLING     = 'v'
     };
 
     inline constexpr size_t RULE_MAX_SLOTS = 32;
@@ -327,28 +329,39 @@ namespace clab::iot_services
         };
 
         /// @brief Parse a condition of the form d[0]=1,DEVICEUID.
-        esp_err_t parse_from(std::string_view rule) {
+        esp_err_t parse_from(std::string_view rule, bool local = false) {
             if (rule.empty()) {
                 *this = unary_rule_t<T>();
                 return ESP_OK;
             }
 
-            if (rule.size() < 8 || rule[1] != '[' || std::string_view("rlcvpdt").find(rule[0]) == rule.npos)
+            if (rule.size() < 5 || rule[1] != '[' || std::string_view("rlcvpdt").find(rule[0]) == rule.npos)
                 return ESP_ERR_INVALID_ARG;
 
             const auto index_end = rule.find(']', 2);
-            if (index_end == rule.npos || index_end + 2 >= rule.size())
+            if (index_end == rule.npos || index_end + 1 >= rule.size())
                 return ESP_ERR_INVALID_ARG;
 
             uint8_t port_index = 0;
             const auto operation = rule[index_end + 1];
-            if (!parse_rule_port_index(rule.substr(2, index_end - 2), port_index) ||
-                    std::string_view("=!>g<l?").find(operation) == rule.npos)
+            if (!parse_rule_port_index(rule.substr(2, index_end - 2), port_index))
                 return ESP_ERR_INVALID_ARG;
 
             const auto value_start = index_end + 2;
+            if (operation == RISING || operation == FALLING) {
+                if (!local || rule[0] != DIGITAL || value_start != rule.size())
+                    return ESP_ERR_INVALID_ARG;
+                port = {DIGITAL, port_index};
+                op = static_cast<unary_op_t>(operation);
+                value = 0;
+                memset(target, 0, sizeof(target));
+                return ESP_OK;
+            }
+
+            if (std::string_view("=!>g<l?").find(operation) == rule.npos)
+                return ESP_ERR_INVALID_ARG;
             const auto value_end = rule.find(',', value_start);
-            if (value_end == rule.npos || value_end == value_start)
+            if ((!local && value_end == rule.npos) || (local && value_end != rule.npos) || value_end == value_start)
                 return ESP_ERR_INVALID_ARG;
 
             const auto value_view = rule.substr(value_start, value_end - value_start);
@@ -361,8 +374,8 @@ namespace clab::iot_services
             if (end != value_text.c_str() + value_text.size() || !std::isfinite(threshold))
                 return ESP_ERR_INVALID_ARG;
 
-            const auto uid = rule.substr(value_end + 1);
-            if (uid.empty() || uid.size() > T)
+            const auto uid = local ? std::string_view{} : rule.substr(value_end + 1);
+            if ((!local && uid.empty()) || uid.size() > T)
                 return ESP_ERR_INVALID_SIZE;
             if (uid.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != rule.npos)
                 return ESP_ERR_INVALID_ARG;
@@ -372,10 +385,28 @@ namespace clab::iot_services
             op = static_cast<unary_op_t>(operation);
             value = threshold;
             memset(target, 0, sizeof(target));
-            memcpy(target, uid.data(), uid.size());
+            if (!uid.empty())
+                memcpy(target, uid.data(), uid.size());
             return ESP_OK;
         }
     };
+
+    template<size_t N, size_t T>
+    esp_err_t parse_rule_conditions(std::string_view conditions, unary_rule_t<T> (&rules)[N], bool local = false) {
+        for (size_t k = 0; k < N; ++k) {
+            const auto separator = conditions.find(';');
+            const bool last = k == N - 1;
+            if ((separator == conditions.npos) != last)
+                return ESP_ERR_INVALID_ARG;
+
+            const auto result = rules[k].parse_from(conditions.substr(0, separator), local);
+            if (result != ESP_OK)
+                return result;
+            if (!last)
+                conditions.remove_prefix(separator + 1);
+        }
+        return ESP_OK;
+    }
 
     template<size_t N, size_t T>
     struct combined_rule_t {
@@ -410,20 +441,9 @@ namespace clab::iot_services
                     !parse_rule_port_index(text.substr(close + 2), parsed.action.index))
                 return ESP_ERR_INVALID_ARG;
 
-            auto conditions = text.substr(1, close - 1);
-            for (size_t k = 0; k < N; k++) {
-                const auto separator = conditions.find(';');
-                const bool last = k == N - 1;
-                if ((separator == text.npos) != last)
-                    return ESP_ERR_INVALID_ARG;
-
-                const auto result = parsed.rules[k].parse_from(conditions.substr(0, separator));
-                if (result != ESP_OK)
-                    return result;
-
-                if (!last)
-                    conditions.remove_prefix(separator + 1);
-            }
+            const auto result = parse_rule_conditions(text.substr(1, close - 1), parsed.rules);
+            if (result != ESP_OK)
+                return result;
 
             parsed.action.type = action_type;
             *this = parsed;

@@ -163,10 +163,32 @@ mosquitto_sub -h "$broker" -t "$device/telem" -v |
   while IFS= read -r frame; do printf '%s %s\n' "$(date '+%H:%M:%S.%3N')" "$frame"; done
 ```
 
-- Observe the idle cadence. Press and hold a button on a digital-only input for at least 100 ms, then release it. Expect a report on each filtered change without waiting for the periodic interval. Check the logical level in the app.
+- Observe the idle cadence. Press and hold a button on a digital-only input longer than **Digital input debounce (ms)**, then release it. Expect a report on each filtered change without waiting for the periodic interval. Check the logical level in the app.
 - On the shared digital and pulse input, generate two falling edges inside the configured pulse filter interval. The first accepted falling edge increments the pulse count. The second leaves it unchanged even if the corresponding digital level changes. After the interval elapses, expect another accepted count.
 - Change an output and an input close together. Verify the app receives the latest levels and count. Interrupt MQTT during a series of input changes, then reconnect and verify the latest values arrive without a burst replaying the intermediate transitions.
 - Reboot and check that restoring a pulse count and sampling the initial digital levels do not trigger extra change reports. Verify normal periodic reporting and the next input change still work.
+
+### Local Reaction bench verification
+
+In an ESP-IDF 5.5.4 shell in `smart-relay-esp32`, run `idf.py menuconfig` to check **Max Reactions** and **Conditions per Reaction** under **IoT Service**. The following test uses eight slots and four conditions per Reaction. Run `idf.py build` and `idf.py -p COMx flash monitor`, replacing `COMx` with the board port. Use a button on the first digital input and keep the serial monitor open.
+
+From Bash with Mosquitto clients, replace the broker and UID placeholders. Configure both edges and query the capability:
+
+```bash
+broker='<broker>'
+device='/dev/<relay-uid>'
+pub() { mosquitto_pub -h "$broker" -t "$device/$1" -m "$2"; }
+encode() { printf '%s' "$1" | base64 | tr -d '\n'; }
+pub cmd/query/exec "$( (printf '\0\0\0\0'; printf '%s' react_limits) | base64 | tr -d '\n')"
+pub prop/react0/desired "$(encode '{d[0]^;;;}')"
+pub prop/react1/desired "$(encode '{d[0]v;;;}')"
+```
+
+Expect `react_limits/value` (default `AQgE`) and a `/value` echo for each definition. Press and hold the button, then release it. Expect exactly one `react0 matched a local digital edge` and one `react1 matched a local digital edge` when their respective logical transitions occur. Check the actual board polarity when comparing physical press and release.
+
+With the default 80 ms digital debounce, return the switch to its logical low position. Expect the falling match and no additional rising match. If this particular switch still produces extra matches, try a longer **Digital input debounce (ms)** interval and repeat.
+
+Run `pub prop/react0/enabled 0` to pause and `pub prop/react0/enabled 1` to resume while holding the input. Verify the held level causes no match. Repeat with a reboot and while MQTT is unavailable. Try a threshold, a remote target, an out-of-range input, and a `ruleX` write containing an edge operator. Expect the invalid writes to leave the previously saved definitions intact.
 
 ### Timed MQTT command bench verification
 
