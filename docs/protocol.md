@@ -26,9 +26,9 @@ Topic paths include the leading `/`. The app and device models identify properti
 | `/dev/{uid}/telem` | Firmware | Base64-encoded device telemetry. |
 | `/dev/{uid}/prop/{alias}/desired` | App | Requested encoded property value. |
 | `/dev/{uid}/prop/{alias}/value` | Firmware | Encoded current value returned after an accepted write or a successful query. |
-| `/dev/{uid}/cmd/{command}/exec` | App | Base64-encoded 32-bit timestamp in Unix seconds followed by optional command data. |
-| `/dev/{uid}/cmd/{command}/ack` | Firmware | Base64-encoded copy of the command timestamp when the handler returns an acknowledgment. |
-| `/dev/{uid}/cmd/{command}/nack` | Firmware | Base64-encoded copy of the command timestamp on a negative acknowledgment. |
+| `/dev/{uid}/cmd/{command}/exec` | App or firmware | Built-in commands use a Base64-encoded 32-bit timestamp in Unix seconds followed by optional command data. See [timed output commands](#timed-output-commands) for the `custom` format. |
+| `/dev/{uid}/cmd/{command}/ack` | Firmware | Built-in commands acknowledge with a Base64-encoded copy of the command timestamp. The `custom` command acknowledges with its invocation ID and status. |
+| `/dev/{uid}/cmd/{command}/nack` | Firmware | Built-in commands return a Base64-encoded copy of the command timestamp. The `custom` command returns its invocation ID and rejection status. |
 
 The `query` command appends the UTF-8 property alias after the timestamp. A successful query publishes `/value` for that device and alias. A query that cannot locate the property can return `/nack` with the command timestamp. The app allows up to three seconds for either reply. Concurrent callers querying the same alias on the same device share one MQTT request and can cancel their waits independently. The app increments the query timestamp when needed to distinguish requests it issues in the same second. A `/value` message carries the property value alone, so the app matches it by device and alias. Firmware also recognizes latch `refresh`, `restart`, and `restart-hard`.
 
@@ -48,7 +48,7 @@ Periodic telemetry and output-change telemetry use the same frame on `/dev/{uid}
 | From byte 24 | `uint16` readings in channel order, grouped by current (µA), voltage (mV), pulse count, and temperature (hundredths of a kelvin). Group lengths come from the header counts. |
 | After the readings | Model name bytes, including the terminating NUL. |
 
-`MAIN_LOOP_INTERVAL_MILLIS` controls periodic publishing. The control task also publishes in the cycle where it detects a relay or latch output change. Changes in the same cycle share one frame. If publishing fails, the task retries on the next cycle with the latest output state. Both paths include the timestamp field, I/O report, and model name. On a zero timestamp, the app uses receipt time for the readings and reports that it is waiting for the relay clock in the program editor.
+`MAIN_LOOP_INTERVAL_MILLIS` controls periodic publishing. The control task wakes the network task when it detects a relay or latch output change. The network task publishes a fresh snapshot and retries after a failure at the control interval. Changes while a publish is in progress can share the next snapshot. Both paths include the timestamp field, I/O report, and model name. On a zero timestamp, the app uses receipt time for the readings and reports that it is waiting for the relay clock in the program editor.
 
 The payload layout comes from [the shared publisher](../smart-relay-esp32/main/src/comm.cpp), [the I/O report writer](../smart-relay-esp32/components/iot_services/src/io_service.cpp), and [the app decoder](../smart-relay-app/Clab.Smart.Relay.App/Library/Device.cs).
 
@@ -85,6 +85,29 @@ The app checks the program slot before publishing to `/desired`. The firmware ac
 Program records contain `{start,end,duration,idle}[outputs]`. Start and end are UTC Unix timestamps. Duration and idle are in seconds. The four fields are unsigned 32-bit decimal integers. Each output must be a relay or latch index supported by the board. The firmware validates this format on write and when reading a stored record. The program can request outputs from start inclusive to end exclusive. It first requests its outputs at start and stops at start plus duration, or at end if end comes first. With zero idle it runs once. With positive idle the cycle repeats every duration plus idle seconds measured from start. The first idle second is exactly at the duration boundary of each cycle. Zero duration never requests an output. I/O delays, rule requests, and overrides still affect the physical output.
 
 The app edits and displays start and end in the current local time zone and converts those times to UTC for the wire. It rejects a newly selected local time that is skipped or occurs twice during a clock change. An unchanged saved time keeps its original UTC timestamp, including seconds.
+
+### Timed output commands
+
+Query `custom_limits` using the regular property query. A supporting relay returns Base64 for ten bytes in this order: protocol version `uint8` (1), slot count `uint8` (8), minimum duration `uint32`, and maximum duration `uint32`. Durations are little-endian milliseconds. The minimum is one scheduler tick rounded up to whole milliseconds (10 ms at 100 Hz). The maximum is 60,000 ms.
+
+Use aliases `custom0` through `custom7` with the usual `/desired`, `/value`, and query topics. The definition is exactly six bytes before Base64 encoding: ASCII `r` or `l` for relay or latch, its zero-based `uint8` output index, and its `uint32` little-endian duration. For example, `cgD6AAAA` configures relay 0 for 250 ms. Only installed outputs are valid. A query for an unused slot or out-of-range alias returns the usual query NACK. A write is echoed after successful storage. A failed write leaves the previous definition available.
+
+Send a non-retained QoS 0 message to `/dev/{targetUID}/cmd/custom/exec` with ASCII payload `{invocationID}|{alias}`. Use a fresh, random 32-character lowercase hexadecimal invocation ID for each intended execution. The same format is used by the app and other relays and works before clock synchronization. The reply is `{invocationID}|{status}`:
+
+| Topic suffix | Status | Meaning |
+| --- | --- | --- |
+| `ack` | `accepted` | A timed output request was queued. |
+| `ack` | `duplicate` | This ID was previously accepted and produced no new request. |
+| `nack` | `invalid` | The slot alias or stored definition is invalid or unavailable. |
+| `nack` | `busy` | The output already has a queued or active timed request, or the latch is unavailable while refreshing or after a driver failure. |
+| `nack` | `duplicate-rejected` | This ID was previously rejected and produced no new request. |
+| `nack` | `capacity` | The receiver has no space to remember a new ID at this time. Treat this as a rejection. |
+
+The relay remembers up to 64 processed IDs for 60 seconds without evicting an unexpired ID. This cache survives MQTT reconnects within a boot. A payload without a valid ID and separator gets no reply. Timed commands require the relay's MQTT 5 support so both live retained publishes and retained subscription replays can be ignored. The receiver uses a clean session and does not queue timed requests from prior sessions.
+
+The output task combines fixed requests from rules, programs, and overrides with timed requests. A low relay starts its hold when its output turns on. A low latch starts its hold when the positive strobe ends. An output that is already high starts its hold when the output task takes the request. It stays high without another positive strobe. The task uses monotonic deadlines and releases only the timed request at expiry. Fixed requests can keep the output on. Start and stop delays apply at physical transitions. An acknowledgment reports request acceptance.
+
+The output task schedules the start and end of each latch strobe and continues to service relay deadlines while a strobe is active. The latch driver uses the board's strobe duration for both polarities. A reboot restores saved definitions. It drops active timed requests and excludes the outputs they alone requested from the managed-restart snapshot.
 
 ### Automation lifecycle
 

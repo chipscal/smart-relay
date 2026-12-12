@@ -167,19 +167,20 @@ namespace clab::iot_services {
     uint16_t        esp32_io_pulse_restore(uint8_t pulse);
     esp_err_t       esp32_io_pulse_filter_restore();
     esp_err_t       esp32_io_relay_cmd(uint8_t relay, bool status);
-    esp_err_t       esp32_io_latch_cmd(uint8_t latch, bool status);
     void            esp32_io_telem_emit(const uint8_t *payload, int payload_size);
     bool            esp32_io_digital_get(uint8_t input);
     float           esp32_io_analog_current_get(uint8_t input, float resistor);
     float           esp32_io_analog_voltage_get(uint8_t input, float scale);
     float           esp32_io_temperature_get(uint8_t input);
 
-    esp_err_t io_init() {
+    esp_err_t io_init(des_status_t *restored_outputs) {
         ESP_LOGI(TAG, "Starting up I/O interfaces...");
         esp_err_t result;
 
         if (io_mutex == NULL) {
             io_mutex = xSemaphoreCreateMutex(); //In tests may have been already allocated
+            if (!io_mutex)
+                return ESP_ERR_NO_MEM;
             ESP_LOGI(TAG, "I/O service mutex created...");
         }
 
@@ -244,18 +245,18 @@ namespace clab::iot_services {
         }
 
 
-        for (int k = 0; k < latch_out.size(); k++) {
-            if (esp32_io_latch_cmd(k, latch_status[k]) < 0) {
-                ESP_LOGE(TAG, "Error occurred during latch initialization");
-                abort();
+        if (restored_outputs) {
+            io_get_output_masks(restored_outputs->latch_mask, restored_outputs->relay_mask);
+        } else {
+            for (size_t k = 0; k < latch_out.size(); ++k) {
+                result = io_latch_cmd(k, latch_status[k]);
+                if (result != ESP_OK)
+                    return result;
             }
-        }
-        ESP_LOGI(TAG, "Latching up...");
-
-        for (int k = 0; k < relay_out.size(); k++) {
-            if (esp32_io_relay_cmd(k, relay_status[k]) < 0) {
-                ESP_LOGE(TAG, "Error occurred durnig relay initialization");
-                abort();
+            for (size_t k = 0; k < relay_out.size(); ++k) {
+                result = io_relay_cmd(k, relay_status[k]);
+                if (result != ESP_OK)
+                    return result;
             }
         }
 
@@ -393,7 +394,12 @@ namespace clab::iot_services {
     }
 
     esp_err_t io_latch_cmd(uint8_t latch, bool status) {
-        return esp32_io_latch_cmd(latch, status);
+        const auto result = io_latch_strobe_begin(latch, status);
+        if (result != ESP_OK)
+            return result;
+
+        vTaskDelay(pdMS_TO_TICKS(IOT_BOARD_STROBE_DURATION));
+        return io_latch_strobe_end(latch, status);
     }
 
     bool io_latch_status(uint8_t latch) {
@@ -425,23 +431,6 @@ namespace clab::iot_services {
         xSemaphoreGive(io_mutex);
     }
 
-    esp_err_t io_latch_refresh() {
-        ESP_LOGI(TAG, "Starting latch status refresh...");
-
-        esp_err_t result;
-        for (size_t k = 0; k < latch_out.size(); k++) {
-            result = esp32_io_latch_cmd(k, latch_status[k]);
-            if (result != ESP_OK) {
-                ESP_LOGE(TAG, "Latch[%d] error occurred: %d", k, result);
-                return result;
-            }
-        }
-        
-        ESP_LOGI(TAG, "Latch output refreshed");
-
-        return ESP_OK;
-    }
-
     bool io_digital_input_status(uint8_t input) {
         return esp32_io_digital_get(input);
     }
@@ -464,6 +453,11 @@ namespace clab::iot_services {
     }
 
 
+
+    void io_save_pulse_counts() {
+        for (size_t k = 0; k < pulse_in.size(); ++k)
+            esp32_io_pulse_save(k, io_pulse_status(k));
+    }
 
     esp_err_t io_telem_report(bool save_pulses) {
         uint8_t telem_buf[io_buffer_report_size];
@@ -568,10 +562,8 @@ namespace clab::iot_services {
         }
 
         // Pulse inputs
-        xSemaphoreTake(io_mutex, portMAX_DELAY);
-
         for (int k = 0; k < pulse_in.size(); k++) {
-            auto value = esp32_io_pulse_get(k);
+            auto value = io_pulse_status(k);
 
             ESP_LOGD(TAG, "P[%d]: %d", k, value);
             
@@ -583,8 +575,6 @@ namespace clab::iot_services {
 
             memcpy(pulse_base_addr + k * sizeof(uint16_t), &value, sizeof(uint16_t));
         }
-
-        xSemaphoreGive(io_mutex);
 
         for (int k = 0; k < io_n_temperature; k++) {
 
@@ -882,60 +872,40 @@ namespace clab::iot_services {
         
         ESP_LOGI(TAG, "Relay[%d] new status: %s", relay, status ? "on" : "off");
 
-        if (relay < relay_out.size()) {
-            
-            xSemaphoreTake(io_mutex, portMAX_DELAY);
-
+        xSemaphoreTake(io_mutex, portMAX_DELAY);
+        const auto result = gpio_set_level(static_cast<gpio_num_t>(relay_out[relay]), status ? 1 : 0);
+        if (result == ESP_OK)
             relay_status[relay] = status;
-            gpio_set_level(static_cast<gpio_num_t>(relay_out[relay]), status ? 1 : 0);
-
-            xSemaphoreGive(io_mutex);
-
-            ESP_LOGI(TAG, "Relay[%d] done", relay);
-        }
-
-        return ESP_OK;
+        xSemaphoreGive(io_mutex);
+        return result;
     }
 
-    bool esp32_check_latch_exists(uint8_t latch) {
-        if (latch < latch_out.size())
-            return true;
-
-        return false;
-    }
-
-    esp_err_t esp32_io_latch_cmd(uint8_t latch, bool status) {
-        if (!esp32_check_latch_exists(latch)) {
-            ESP_LOGE(TAG, "Latch[%d] outside of bounds, ignoring...", latch);
+    esp_err_t io_latch_strobe_begin(uint8_t latch, bool status) {
+        if (latch >= latch_out.size())
             return ESP_ERR_INVALID_ARG;
-        }
 
-        ESP_LOGI(TAG, "Latch[%d] new status: %s", latch, status ? "on" : "off");
+        const auto positive = static_cast<gpio_num_t>(std::get<0>(latch_out[latch]));
+        const auto negative = static_cast<gpio_num_t>(std::get<1>(latch_out[latch]));
+        xSemaphoreTake(io_mutex, portMAX_DELAY);
+        auto result = gpio_set_level(status ? negative : positive, 0);
+        if (result == ESP_OK)
+            result = gpio_set_level(status ? positive : negative, 1);
+        xSemaphoreGive(io_mutex);
+        return result;
+    }
 
-        if (latch < latch_out.size()) {
-            xSemaphoreTake(io_mutex, portMAX_DELAY);
+    esp_err_t io_latch_strobe_end(uint8_t latch, bool status) {
+        if (latch >= latch_out.size())
+            return ESP_ERR_INVALID_ARG;
 
+        xSemaphoreTake(io_mutex, portMAX_DELAY);
+        const auto positive = gpio_set_level(static_cast<gpio_num_t>(std::get<0>(latch_out[latch])), 0);
+        const auto negative = gpio_set_level(static_cast<gpio_num_t>(std::get<1>(latch_out[latch])), 0);
+        const auto result = positive != ESP_OK ? positive : negative;
+        if (result == ESP_OK)
             latch_status[latch] = status;
-            if (status) {
-                gpio_set_level(static_cast<gpio_num_t>(std::get<1>(latch_out[latch])), 0);
-                gpio_set_level(static_cast<gpio_num_t>(std::get<0>(latch_out[latch])), 1);
-            }
-            else {
-                gpio_set_level(static_cast<gpio_num_t>(std::get<0>(latch_out[latch])), 0);
-                gpio_set_level(static_cast<gpio_num_t>(std::get<1>(latch_out[latch])), 1);
-            }
-            // generate a strobe
-            vTaskDelay(pdMS_TO_TICKS(IOT_BOARD_STROBE_DURATION));
-
-            //turn off
-            gpio_set_level(static_cast<gpio_num_t>(std::get<0>(latch_out[latch])), 0);
-            gpio_set_level(static_cast<gpio_num_t>(std::get<1>(latch_out[latch])), 0);
-
-            xSemaphoreGive(io_mutex);
-
-        }
-
-        return ESP_OK;
+        xSemaphoreGive(io_mutex);
+        return result;
     }
 
     void esp32_io_telem_emit(const uint8_t *payload, int payload_size) {

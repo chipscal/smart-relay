@@ -26,15 +26,45 @@ static const char *TAG = "iot_services::ctrl_service";
 namespace clab::iot_services {
 
     ports_conf_t<io_n_latch, io_n_relay>                ports;
-    std::array<uint32_t, 32>                            latch_last_switch;
     std::array<bool, 32>                                latch_logic_status;
-    std::array<uint32_t, 32>                            relay_last_switch;
     std::array<bool, 32>                                relay_logic_status;
 
     std::array<dev_program_t, CONFIG_IOT_PROGRAM_MAX>                   programs;
     static std::array<bool, CONFIG_IOT_PROGRAM_MAX>                    paused_programs;
     static std::array<bool, CONFIG_IOT_CRULE_MAX>                      paused_rules;
 
+    struct timed_output_t {
+        uint32_t duration_ms;
+        int64_t  deadline_us;
+        int64_t  changed_us;
+    };
+
+    static std::array<timed_output_t, io_n_relay> timed_relays;
+    static std::array<timed_output_t, io_n_latch> timed_latches;
+    static des_status_t transient_outputs;
+    static des_status_t fixed_outputs;
+    static TaskHandle_t output_task_handle;
+    static TaskHandle_t output_listener;
+    static SemaphoreHandle_t refresh_done;
+    static uint32_t refresh_latches;
+    static uint32_t latch_faults;
+    static bool refresh_busy;
+    static bool refresh_pending;
+    static bool restore_relays;
+    static bool outputs_frozen;
+    static esp_err_t refresh_result;
+    static constexpr uint32_t all_latches = static_cast<uint32_t>((uint64_t{1} << io_n_latch) - 1);
+
+    struct latch_strobe_t {
+        int64_t deadline_us;
+        uint8_t index;
+        bool    high;
+        bool    active;
+        uint8_t end_attempts;
+    };
+
+    // Board access remains serialized for the latch coils. Relay work can proceed during a strobe.
+    static latch_strobe_t strobe;
 
     clab::iot_services::des_status_t                                    rules_action;
     std::array<clab::iot_services::combined_rule_t
@@ -106,10 +136,13 @@ namespace clab::iot_services {
         
         if (ctrl_mutex == NULL) {
             ctrl_mutex = xSemaphoreCreateMutex(); //In tests may have been already allocated
+            if (!ctrl_mutex)
+                return ESP_ERR_NO_MEM;
             ESP_LOGI(TAG, "Control service mutex created...");
         }
-
-        esp_err_t result;
+        timed_latches.fill({});
+        timed_relays.fill({});
+        transient_outputs = {};
 
         uint8_t buffer[256];
         size_t  out_size = 0;
@@ -295,6 +328,8 @@ namespace clab::iot_services {
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
         ctrl_copy_ports(port_conf, ports);
         xSemaphoreGive(ctrl_mutex);
+        if (output_task_handle)
+            xTaskNotifyGive(output_task_handle);
 
         return ESP_OK;
     }
@@ -306,6 +341,8 @@ namespace clab::iot_services {
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
         result = ports.set_latch_port(idx, port_conf);
         xSemaphoreGive(ctrl_mutex);
+        if (result == ESP_OK && output_task_handle)
+            xTaskNotifyGive(output_task_handle);
 
         return result;
     }
@@ -318,6 +355,8 @@ namespace clab::iot_services {
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
         result = ports.set_relay_port(idx, port_conf);
         xSemaphoreGive(ctrl_mutex);
+        if (result == ESP_OK && output_task_handle)
+            xTaskNotifyGive(output_task_handle);
 
         return result;
     }
@@ -414,130 +453,6 @@ namespace clab::iot_services {
         }
         xSemaphoreGive(ctrl_mutex);
         return state;
-    }
-
-    esp_err_t ctrl_port_loop(uint32_t actual_ts, dev_status_t &status, des_status_t &des_status, 
-            des_status_t *out_logic, bool output_enabled) {
-        #if CONFIG_LOG_DEFAULT_LEVEL > 3 //if >= ESP_LOG_DEBUG
-            char log_buffer[256];
-            size_t cnt = sprintf(log_buffer, "[%4lu]", actual_ts);
-            cnt += sprintf(log_buffer + cnt, ", l:");
-            cnt += sprint_uint32_binary(log_buffer + cnt, des_status.latch_mask);
-            cnt += sprintf(log_buffer + cnt, ", r:");
-            cnt += sprint_uint32_binary(log_buffer + cnt, des_status.relay_mask);
-
-            ESP_LOGD(TAG, "%s", log_buffer);
-        #endif
-        
-        for (int k = 0; k < io_n_latch; k++) {
-            ESP_LOGD(TAG, "Latch[%d] des status: %s", k, des_status.latch_status(k) ? "on" : "off");
-
-            if (des_status.latch_status(k)) {
-                if (!latch_logic_status[k]) {
-                    latch_logic_status[k] = true;
-                    latch_last_switch[k] = actual_ts;
-                }
-
-                if (!status.latch_status(k) &&
-                        actual_ts - latch_last_switch[k] >= ports.latch_conf[k].init_d) {
-                    ESP_LOGD(TAG, "Latch[%d]  off -> on", k);
-
-                    if (out_logic != NULL)
-                        out_logic->latch_status(k, true);
-
-                    if (output_enabled) {
-                        esp_err_t result = io_latch_cmd(k, true);
-                        if (result != ESP_OK) {
-                            ESP_LOGE(TAG, "Latch[%d]: unable to set!", k);
-                            return result;
-                        }
-                    }
-                }
-            }
-            else {
-                if (latch_logic_status[k]) {
-                    latch_logic_status[k] = false;
-                    latch_last_switch[k] = actual_ts;
-                }
-
-                if (status.latch_status(k) &&
-                        actual_ts - latch_last_switch[k] >= ports.latch_conf[k].stop_d) {
-                    ESP_LOGD(TAG, "Latch[%d]  on -> off", k);
-
-                    if (out_logic != NULL)
-                        out_logic->latch_status(k, false);
-
-                    if (output_enabled) {
-                        esp_err_t result = io_latch_cmd(k, false);
-                        if (result != ESP_OK) {
-                            ESP_LOGE(TAG, "Latch[%d]: unable to set!", k);
-                            return result;
-                        }
-                    }
-                }
-            }
-        }
-
-
-        
-        for (int k = 0; k < io_n_relay; k++) {
-            ESP_LOGD(TAG, "Relay[%d] des status: %s", k, des_status.relay_status(k) ? "on" : "off");
-            if (des_status.relay_status(k)) {
-                if (!relay_logic_status[k]) {
-                    relay_logic_status[k] = true;
-                    relay_last_switch[k] = actual_ts;
-                }
-
-                if (!status.relay_status(k) &&
-                        actual_ts - relay_last_switch[k] >= ports.relay_conf[k].init_d) {
-                    ESP_LOGD(TAG, "Relay[%d]  off -> on", k);
-
-                    if (out_logic != NULL)
-                        out_logic->relay_status(k, true);
-
-                    if (output_enabled) {
-                        esp_err_t result = io_relay_cmd(k, true);
-                        if (result != ESP_OK) {
-                            ESP_LOGE(TAG, "Relay[%d]: unable to set!", k);
-                            return result;
-                        }
-                    }
-                }
-            }
-            else {
-                if (relay_logic_status[k]) {
-                    relay_logic_status[k] = false;
-                    relay_last_switch[k] = actual_ts;
-                }
-                // char deb_buffer[128];
-                // sprint_uint32_binary(deb_buffer, status.relay_mask);
-                // ESP_LOGW(TAG, "%s", deb_buffer);
-
-                if (status.relay_status(k) &&
-                        actual_ts - relay_last_switch[k] >= ports.relay_conf[k].stop_d) {
-                    ESP_LOGD(TAG, "Relay[%d]  on -> off", k);
-
-                    if (out_logic != NULL)
-                        out_logic->relay_status(k, false);
-
-                    if (output_enabled) {
-                        esp_err_t result = io_relay_cmd(k, false);
-                        if (result != ESP_OK) {
-                            ESP_LOGE(TAG, "Relay[%d]: unable to set!", k);
-                            return result;
-                        }
-                    }
-                }
-            }
-        }
-
-        return ESP_OK;
-    }
-
-    void ctrl_copy_des_status(des_status_t &from, des_status_t &to) {
-        to.latch_mask = from.latch_mask;
-        to.relay_mask = from.relay_mask;
-        // to.led_mask = from.led_mask;
     }
 
     esp_err_t ctrl_rules_eval(const char *sender, const uint8_t *payload, size_t payload_size) {
@@ -683,29 +598,270 @@ namespace clab::iot_services {
     des_status_t ctrl_get_output_requests(uint32_t program_ts, des_status_t overrides) {
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
         merge_automation_requests(program_ts, overrides);
+        for (size_t k = 0; k < timed_relays.size(); ++k)
+            if (timed_relays[k].duration_ms != 0)
+                overrides.relay_status(k, true);
+        for (size_t k = 0; k < timed_latches.size(); ++k)
+            if (timed_latches[k].duration_ms != 0)
+                overrides.latch_status(k, true);
         xSemaphoreGive(ctrl_mutex);
         return overrides;
     }
 
-    esp_err_t ctrl_loop(uint32_t program_ts, uint32_t uptime, dev_status_t &status, des_status_t &overrides,
-            des_status_t *out_logic, bool output_enabled) {
+    esp_err_t ctrl_start_timed_output(port_def_t output, uint32_t duration_ms) {
+        timed_output_t *request = nullptr;
+        if (output.type == RELAY && output.index < timed_relays.size())
+            request = &timed_relays[output.index];
+        else if (output.type == LATCH && output.index < timed_latches.size())
+            request = &timed_latches[output.index];
 
-        des_status_t desired = {};
-        ctrl_copy_des_status(overrides, desired);
+        if (!request || duration_ms == 0)
+            return ESP_ERR_INVALID_ARG;
+        if (!output_task_handle)
+            return ESP_ERR_INVALID_STATE;
+
+        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        const bool latch_unavailable = output.type == LATCH &&
+                (refresh_busy || (latch_faults & (uint32_t{1} << output.index)) != 0);
+        const bool busy = outputs_frozen || request->duration_ms != 0 || latch_unavailable;
+        if (!busy) {
+            request->duration_ms = duration_ms;
+            request->deadline_us = 0;
+        }
+        xSemaphoreGive(ctrl_mutex);
+        if (!busy)
+            xTaskNotifyGive(output_task_handle);
+        return busy ? ESP_ERR_INVALID_STATE : ESP_OK;
+    }
+
+    static void start_hold(timed_output_t &request, int64_t now) {
+        if (request.duration_ms != 0 && request.deadline_us == 0)
+            request.deadline_us = now + static_cast<int64_t>(request.duration_ms) * 1000;
+    }
+
+    static bool update_request(timed_output_t &request, bool fixed, bool high, bool strobing,
+            bool &previous, int64_t now, int64_t &next) {
+        if (high && !strobing)
+            start_hold(request, now);
+        if (request.deadline_us != 0 && now >= request.deadline_us) {
+            request.duration_ms = 0;
+            request.deadline_us = 0;
+        }
+        if (request.deadline_us != 0)
+            next = std::min(next, request.deadline_us);
+
+        const bool desired = fixed || request.duration_ms != 0;
+        if (desired != previous) {
+            previous = desired;
+            request.changed_us = now;
+        }
+        return desired;
+    }
+
+    static bool transition_due(const timed_output_t &request, const port_conf_t &port,
+            bool desired, int64_t now, int64_t &next) {
+        const auto delay = desired ? port.init_d : port.stop_d;
+        const auto deadline = request.changed_us + static_cast<int64_t>(delay) * 1000000;
+        if (deadline <= now)
+            return true;
+        next = std::min(next, deadline);
+        return false;
+    }
+
+    static void update_transient(uint32_t &transient, uint32_t bit, bool timed, bool high, bool fixed) {
+        if (fixed || (!high && !timed))
+            transient &= ~bit;
+        else if (timed)
+            transient |= bit;
+    }
+
+    static void drive_relays(des_status_t &physical, int64_t now, int64_t &next) {
+        for (size_t k = 0; k < timed_relays.size(); ++k) {
+            const auto bit = uint32_t{1} << k;
+            const bool fixed = fixed_outputs.relay_status(k);
+            const bool high = physical.relay_status(k);
+            auto &request = timed_relays[k];
+            const bool desired = update_request(request, fixed, high, false, relay_logic_status[k], now, next);
+            update_transient(transient_outputs.relay_mask, bit, request.duration_ms != 0, high, fixed);
+            if (!restore_relays && (high == desired || !transition_due(request, ports.relay_conf[k], desired, now, next)))
+                continue;
+
+            const auto result = io_relay_cmd(k, desired);
+            if (result != ESP_OK) {
+                ESP_LOGE(TAG, "Cannot set relay %u: %s", static_cast<unsigned>(k), esp_err_to_name(result));
+                if (restore_relays)
+                    refresh_result = result;
+                next = std::min(next, now + 100000);
+                continue;
+            }
+
+            physical.relay_status(k, desired);
+            if (desired) {
+                start_hold(request, esp_timer_get_time());
+                if (request.deadline_us != 0)
+                    next = std::min(next, request.deadline_us);
+            }
+        }
+        restore_relays = false;
+    }
+
+    static void finish_strobe(int64_t now, int64_t &next) {
+        if (!strobe.active)
+            return;
+
+        if (now >= strobe.deadline_us) {
+            const auto result = io_latch_strobe_end(strobe.index, strobe.high);
+            if (result == ESP_OK) {
+                strobe.active = false;
+                if (strobe.high)
+                    start_hold(timed_latches[strobe.index], esp_timer_get_time());
+                return;
+            }
+            ESP_LOGE(TAG, "Cannot end latch strobe: %s", esp_err_to_name(result));
+            if (++strobe.end_attempts == 3) {
+                latch_faults |= uint32_t{1} << strobe.index;
+                strobe.active = false;
+                timed_latches[strobe.index].duration_ms = 0;
+                timed_latches[strobe.index].deadline_us = 0;
+                if (refresh_pending)
+                    refresh_result = result;
+                return;
+            }
+            strobe.deadline_us = now + 100000;
+        }
+        next = std::min(next, strobe.deadline_us);
+    }
+
+    static void drive_latches(des_status_t &physical, int64_t now, int64_t &next) {
+        for (size_t k = 0; k < timed_latches.size(); ++k) {
+            const auto bit = uint32_t{1} << k;
+            if ((latch_faults & bit) != 0)
+                continue;
+            const bool fixed = fixed_outputs.latch_status(k);
+            const bool high = physical.latch_status(k);
+            auto &request = timed_latches[k];
+            const bool desired = update_request(request, fixed, high, strobe.active && strobe.index == k,
+                    latch_logic_status[k], now, next);
+            update_transient(transient_outputs.latch_mask, bit, request.duration_ms != 0, high, fixed);
+            if (strobe.active)
+                continue;
+
+            const bool refreshing = (refresh_latches & bit) != 0;
+            if (!refreshing && (high == desired || !transition_due(request, ports.latch_conf[k], desired, now, next)))
+                continue;
+
+            const bool target = refreshing ? high : desired;
+            const auto result = io_latch_strobe_begin(k, target);
+            refresh_latches &= ~bit;
+            if (result != ESP_OK) {
+                ESP_LOGE(TAG, "Cannot begin latch strobe: %s", esp_err_to_name(result));
+                if (refreshing)
+                    refresh_result = result;
+                else
+                    next = std::min(next, now + 100000);
+                continue;
+            }
+
+            strobe = {esp_timer_get_time() + static_cast<int64_t>(IOT_BOARD_STROBE_DURATION) * 1000,
+                    static_cast<uint8_t>(k), target, true, 0};
+            next = std::min(next, strobe.deadline_us);
+        }
+    }
+
+    static void output_task(void *) {
+        des_status_t previous;
+        io_get_output_masks(previous.latch_mask, previous.relay_mask);
+        while (true) {
+            xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+            auto next = int64_t{INT64_MAX};
+            finish_strobe(esp_timer_get_time(), next);
+
+            des_status_t physical;
+            io_get_output_masks(physical.latch_mask, physical.relay_mask);
+            if (!outputs_frozen) {
+                const auto now = esp_timer_get_time();
+                drive_relays(physical, now, next);
+                drive_latches(physical, now, next);
+            }
+
+            if (refresh_pending && refresh_latches == 0 && !strobe.active) {
+                refresh_pending = false;
+                xSemaphoreGive(refresh_done);
+            }
+            if (output_listener && (physical.relay_mask != previous.relay_mask || physical.latch_mask != previous.latch_mask))
+                xTaskNotifyGive(output_listener);
+            previous = physical;
+            xSemaphoreGive(ctrl_mutex);
+
+            TickType_t wait = portMAX_DELAY;
+            if (next != INT64_MAX) {
+                const auto remaining = std::max<int64_t>(0, next - esp_timer_get_time());
+                wait = static_cast<TickType_t>(std::max<int64_t>(1, (remaining * configTICK_RATE_HZ + 999999) / 1000000));
+            }
+            ulTaskNotifyTake(pdTRUE, wait);
+        }
+    }
+
+    static esp_err_t wait_for_refresh() {
+        xSemaphoreTake(refresh_done, portMAX_DELAY);
+        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        refresh_busy = false;
+        const auto result = refresh_result;
+        xSemaphoreGive(ctrl_mutex);
+        return result;
+    }
+
+    esp_err_t ctrl_start_outputs(des_status_t restored) {
+        if (!ctrl_mutex || output_task_handle)
+            return ESP_ERR_INVALID_STATE;
+        refresh_done = xSemaphoreCreateBinary();
+        if (!refresh_done)
+            return ESP_ERR_NO_MEM;
+
+        fixed_outputs = restored;
+        refresh_latches = all_latches;
+        restore_relays = refresh_busy = refresh_pending = true;
+        if (xTaskCreate(output_task, "ctrl_outputs", 4096, nullptr, tskIDLE_PRIORITY + 2, &output_task_handle) != pdPASS) {
+            vSemaphoreDelete(refresh_done);
+            return ESP_ERR_NO_MEM;
+        }
+        return wait_for_refresh();
+    }
+
+    void ctrl_set_output_listener(TaskHandle_t listener) {
+        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        output_listener = listener;
+        xSemaphoreGive(ctrl_mutex);
+    }
+
+    esp_err_t ctrl_refresh_latches() {
+        if (!output_task_handle)
+            return ESP_ERR_INVALID_STATE;
+        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        const bool busy = refresh_busy || outputs_frozen || strobe.active ||
+                std::any_of(timed_latches.begin(), timed_latches.end(),
+                        [](const auto &request) { return request.duration_ms != 0; });
+        if (!busy) {
+            refresh_latches = all_latches & ~latch_faults;
+            refresh_result = latch_faults == 0 ? ESP_OK : ESP_FAIL;
+            refresh_pending = refresh_busy = true;
+        }
+        xSemaphoreGive(ctrl_mutex);
+        if (busy)
+            return ESP_ERR_INVALID_STATE;
+
+        xTaskNotifyGive(output_task_handle);
+        return wait_for_refresh();
+    }
+
+    void ctrl_loop(uint32_t program_ts, des_status_t desired) {
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
         merge_automation_requests(program_ts, desired);
-        
-        esp_err_t result = ctrl_port_loop(uptime, status, desired, out_logic, output_enabled);
-        if (result != ESP_OK) {
-            ESP_LOGE(TAG, "Port controller logic returned error!");
-        }
-        else {
-            ESP_LOGD(TAG, "Port controller logic... done!");
-        }
-
+        const bool changed = desired.latch_mask != fixed_outputs.latch_mask || desired.relay_mask != fixed_outputs.relay_mask;
+        fixed_outputs = desired;
         xSemaphoreGive(ctrl_mutex);
-
-        return result;
+        if (changed && output_task_handle)
+            xTaskNotifyGive(output_task_handle);
     }
 
     esp_err_t ctrl_save_status() {
@@ -719,15 +875,57 @@ namespace clab::iot_services {
         if (!encoded)
             return ESP_ERR_NO_MEM;
 
+        xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        outputs_frozen = true;
+        const auto limit = esp_timer_get_time() + (static_cast<int64_t>(IOT_BOARD_STROBE_DURATION) + 500) * 1000;
+        while (strobe.active && esp_timer_get_time() < limit) {
+            xSemaphoreGive(ctrl_mutex);
+            vTaskDelay(1);
+            xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
+        }
+        xSemaphoreGive(ctrl_mutex);
+
+        uint8_t report[io_buffer_report_size];
+        auto result = io_buffer_report(report, sizeof(report), true);
+
         // Freeze rule evaluation and output control for a coherent managed-restart snapshot.
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
-        auto result = save_restart_snapshot("last_r_eval", control_inner_eval, encoded.get(), capacity);
+        des_status_t transient {
+            transient_outputs.latch_mask & ~fixed_outputs.latch_mask,
+            transient_outputs.relay_mask & ~fixed_outputs.relay_mask,
+        };
+        if (result == ESP_OK) {
+            des_status_t physical;
+            io_get_output_masks(physical.latch_mask, physical.relay_mask);
+            physical.latch_mask &= ~transient.latch_mask;
+            physical.relay_mask &= ~transient.relay_mask;
+            // Output masks are little-endian at offsets 8 (latches) and 12 (relays).
+            for (size_t k = 0; k < sizeof(uint32_t); ++k) {
+                report[8 + k]  = static_cast<uint8_t>(physical.latch_mask >> (8 * k));
+                report[12 + k] = static_cast<uint8_t>(physical.relay_mask >> (8 * k));
+            }
+            result = storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, "last_report",
+                    reinterpret_cast<const char *>(report), sizeof(report));
+        }
+        if (result != ESP_OK)
+            ESP_LOGE(TAG, "Unable to save restart I/O report: %s", esp_err_to_name(result));
+
+        auto saved_latch_logic = latch_logic_status;
+        auto saved_relay_logic = relay_logic_status;
+        for (size_t k = 0; k < io_n_latch; ++k)
+            if (transient.latch_status(k))
+                saved_latch_logic[k] = false;
+        for (size_t k = 0; k < io_n_relay; ++k)
+            if (transient.relay_status(k))
+                saved_relay_logic[k] = false;
+
+        result = save_restart_snapshot("last_r_eval", control_inner_eval, encoded.get(), capacity);
         if (result == ESP_OK)
             result = save_restart_snapshot("last_r_measure", control_inner_last_measure, encoded.get(), capacity);
         if (result == ESP_OK)
-            result = save_restart_snapshot("last_l_status", latch_logic_status, encoded.get(), capacity);
+            result = save_restart_snapshot("last_l_status", saved_latch_logic, encoded.get(), capacity);
         if (result == ESP_OK)
-            result = save_restart_snapshot("last_r_status", relay_logic_status, encoded.get(), capacity);
+            result = save_restart_snapshot("last_r_status", saved_relay_logic, encoded.get(), capacity);
         xSemaphoreGive(ctrl_mutex);
         return result;
     }

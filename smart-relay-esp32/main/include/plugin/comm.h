@@ -36,7 +36,7 @@ namespace clab::plugins {
     /// @return ESP_OK on success.
     esp_err_t comm_pub_telemetry();
 
-    /// @brief Subscribe to topic messages
+    /// @brief Register a topic subscription before starting the MQTT client.
     /// @param topic to subscribe
     /// @param callback to execute whenever topic message is received
     /// @return ESP_OK on success.

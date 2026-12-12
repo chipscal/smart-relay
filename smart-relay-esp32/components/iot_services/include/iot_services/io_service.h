@@ -37,10 +37,12 @@ namespace clab::iot_services
         io_n_temperature * sizeof(uint16_t) 
     };
 
-    /// @brief Initialize io service.
+    struct des_status_t;
+
+    /// @brief Initialize the I/O service once at startup.
+    /// @param restored_outputs When supplied, returns the boot output state for the control task to apply.
     /// @return ESP_OK on success.
-    /// @note this function is NOT thread safe and must me called only one time during deinitialization!
-    esp_err_t   io_init();
+    esp_err_t   io_init(des_status_t *restored_outputs = nullptr);
 
     /// @brief Cleans up resources.
     /// @retuulsern ESP_OK on success.
@@ -90,10 +92,11 @@ namespace clab::iot_services
     /// @note Masks use bit zero for output zero. This function is thread safe.
     void        io_get_output_masks(uint32_t &latches, uint32_t &relays);
 
-    /// @brief Forces latches status refresh.
-    /// @return ESP_OK on success
-    /// @note this function is thread safe.
-    esp_err_t   io_latch_refresh();
+    /// @brief Energize the requested latch polarity. The caller schedules the end of the strobe.
+    esp_err_t   io_latch_strobe_begin(uint8_t latch, bool status);
+
+    /// @brief De-energize both latch pins and record the completed logical state.
+    esp_err_t   io_latch_strobe_end(uint8_t latch, bool status);
 
     /// @brief Check actual digital input status.
     /// @param input channel,
@@ -106,6 +109,9 @@ namespace clab::iot_services
     /// @return actual counter.
     /// @note this function is thread safe.
     uint16_t    io_pulse_status(uint8_t input);
+
+    /// @brief Persist current pulse counts without holding the I/O lock during flash writes.
+    void        io_save_pulse_counts();
 
     /// @brief Measure actual analog voltage input value.
     /// @param input channel,

@@ -4,6 +4,8 @@
 #include "iot_services/io_service.h"
 
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 namespace clab::iot_services {
     // Paused entries use one non-Base64 storage prefix. Legacy records are enabled.
@@ -67,6 +69,19 @@ namespace clab::iot_services {
     /// @brief Merge automation requests with overrides at the given UTC time.
     des_status_t     ctrl_get_output_requests(uint32_t program_ts, des_status_t overrides);
 
+    /// @brief Start the output task and wait for it to restore the initial board state.
+    esp_err_t ctrl_start_outputs(des_status_t restored);
+
+    /// @brief Notify the network task when the physical output masks change.
+    void ctrl_set_output_listener(TaskHandle_t listener);
+
+    /// @brief Queue a transient local output request with the output task.
+    /// @return ESP_ERR_INVALID_STATE while the output already has a timed request.
+    esp_err_t ctrl_start_timed_output(port_def_t output, uint32_t duration_ms);
+
+    /// @brief Ask the output task to re-emit the current latch states and wait for the strobes.
+    esp_err_t ctrl_refresh_latches();
+
     /// @brief Evaluates rules using provided payload
     /// @param sender of the device status
     /// @param payload device status payload
@@ -77,21 +92,13 @@ namespace clab::iot_services {
     /// @note This function does not store device statuses internally - no need!
     esp_err_t ctrl_rules_eval(const char *sender, const uint8_t *payload, size_t payload_size);
 
-    /// @brief Executes control loop logic.
+    /// @brief Evaluate fixed requests and submit their aggregate to the output task.
     /// @param program_ts UTC Unix seconds, or zero to suspend timed programs
-    /// @param uptime Monotonic uptime in seconds for output delays
-    /// @param status device status report
-    /// @param overrides used to force outputs
-    /// @param out_logic if not NULL the output actual status is reported here (usefull for test)
-    /// @param output_enabled if true enebles hardware output control
-    /// @return ESP_OK on success.
-    /// @note this function is MILDLY thread safe, i.e. programs or control parameters can be modified or used from control logic
-    /// one task at time, but ONLY one task should call periodically this function as the usage of an internal status is involved.
-    esp_err_t        ctrl_loop(uint32_t program_ts, uint32_t uptime, dev_status_t &status, des_status_t &overrides,
-            des_status_t *out_logic = NULL, bool output_enabled = true);
+    /// @param desired initial output requests, including overrides
+    void ctrl_loop(uint32_t program_ts, des_status_t desired);
 
     
-    /// @brief Saves the condition evaluations, measurements, and output logic for a managed restart.
+    /// @brief Saves the control state and I/O report for a managed restart, excluding timed output requests.
     /// @return ESP_OK on success.
     /// @note Takes the control lock. Call once just before restarting.
     esp_err_t       ctrl_save_status();
