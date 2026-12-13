@@ -92,13 +92,15 @@ The app edits and displays start and end in the current local time zone and conv
 
 ### Reactions
 
-Reactions use separate aliases `react0` through the limit reported by `react_limits`. The capability reply is three Base64-encoded bytes in order: format version (1), slot count, and condition count. The dimensions come from `CONFIG_IOT_REACTION_MAX` and `CONFIG_IOT_REACTION_SIZE`, which default to eight Reactions and four conditions per Reaction.
+Reactions use separate aliases `react0` through the limit reported by `react_limits`. The capability reply is three Base64-encoded bytes in order: format version, slot count, and condition count. Version 1 supports edge matching and version 2 adds custom command actions. The dimensions come from `CONFIG_IOT_REACTION_MAX` and `CONFIG_IOT_REACTION_SIZE`, which default to eight Reactions and four conditions per Reaction.
 
 A version 1 test definition is a Base64-encoded body of the form `{d[0]^;;;}`. Keep exactly the reported number of semicolon-separated condition slots, including empty slots. Each definition has one local digital edge, written `^` for rising or `v` for falling, without a threshold or target UID. Other populated slots can check the local digital level at the time of the edge using `=0`, `=1`, `!0`, or `!1`, without a target UID. For example, `{d[0]^;d[1]=1;;}` matches a rise on the first input if the second input is high in that same filtered snapshot.
 
-Use the existing desired/value query flow and property lifecycle topics to configure, pause, resume, or delete a Reaction. A matching local edge produces a firmware log entry. Command dispatch is tracked in #60. The existing `ruleX` records still require a source UID and retain their level-based behavior.
+Use the existing desired/value query flow and property lifecycle topics to configure, pause, resume, or delete a Reaction. Append a command alias after the closing brace to execute it locally, for example `{d[0]^;;;}custom0`. The local action uses the saved command and works without MQTT. Append a comma and the target UID to invoke it through the broker, for example `{d[0]^;;;}custom0,<target-uid>`. The alias must be `custom0` through `custom7` and the target UID must match the relay UID format, `R1` followed by twelve uppercase hexadecimal digits. Definitions with an empty action still produce a match log. The existing `ruleX` records keep their steady local output actions and reject custom command actions.
 
 The sampler establishes initial filtered levels and enqueues later changes directly on the same board. Events observed before a definition was edited or re-enabled are ignored for that definition. MQTT telemetry is outside the edge path. If the event queue fills, the firmware drops new transitions and logs the count.
+
+Each matching edge can produce one command without a Reaction cooldown. A remote action uses the timed command MQTT contract with a fresh invocation ID, QoS 0, and retention off. The sender drops remote actions that are older than two seconds, were observed outside the current MQTT session, or were invalidated by an edit or lifecycle change before sending. A missing target or a rejected command does not trigger a retry. The target's regular busy and duration rules still apply.
 
 ### Timed output commands
 

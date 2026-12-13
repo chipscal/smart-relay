@@ -1,4 +1,5 @@
 #include "plugin/startup.h"
+#include "plugin/custom_commands.h"
 
 #include "esp_check.h"
 #include "esp_log.h"
@@ -44,7 +45,7 @@ namespace clab::plugins {
         ESP_RETURN_ON_ERROR(clab::iot_services::io_init(&restored_outputs), TAG, "I/O initialization failed");
         ESP_RETURN_ON_ERROR(clab::iot_services::ctrl_init(true), TAG, "Control initialization failed");
         ESP_RETURN_ON_ERROR(clab::iot_services::ctrl_start_outputs(restored_outputs), TAG, "Output restoration failed");
-        ESP_RETURN_ON_ERROR(clab::iot_services::reaction_init(), TAG, "Reaction initialization failed");
+        ESP_RETURN_ON_ERROR(clab::iot_services::reaction_init(custom_command_dispatch), TAG, "Reaction initialization failed");
         ESP_LOGI(TAG, "I/O service intialized...");
 
         return ESP_OK;

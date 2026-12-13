@@ -11,6 +11,8 @@ namespace clab::plugins {
     typedef void (*comm_message_callback_t)(const char *topic, const char *payload, size_t payload_size);
     
     constexpr int comm_safe_max_packet_size { 1024 };
+    inline constexpr uint32_t comm_telemetry_ready = 1u << 0;
+    inline constexpr uint32_t comm_reaction_ready = 1u << 1;
 
     /// @brief Starts up comm services.
     /// @return ESP_OK if success.
@@ -31,6 +33,12 @@ namespace clab::plugins {
     /// @param payload_size size of the payload
     /// @return ESP_OK on success.
     esp_err_t comm_pub_message(const char *topic, const uint8_t *payload, size_t payload_size);
+
+    /// @brief Queue a remote Reaction command observed during the current broker session.
+    esp_err_t comm_queue_reaction_command(size_t slot, std::string_view target, std::string_view alias, int64_t observed_us);
+
+    /// @brief Send queued commands and handle reconnects on the same network task.
+    void comm_service_reaction_commands();
 
     /// @brief Read the current I/O and publish a complete telemetry frame over MQTT.
     /// @param save_pulses Save the pulse counters when their persistence interval is due.

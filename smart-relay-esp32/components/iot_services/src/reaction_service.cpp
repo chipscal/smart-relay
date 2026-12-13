@@ -25,6 +25,8 @@ namespace clab::iot_services {
     struct reaction_t {
         unary_rule_t<CONFIG_IOT_DEVICEUID_MAX_SIZE> conditions[CONFIG_IOT_REACTION_SIZE];
         int64_t armed_after_us;
+        char    target[CONFIG_IOT_DEVICEUID_MAX_SIZE + 1];
+        char    command[8];
         bool    enabled;
         bool    configured;
     };
@@ -40,6 +42,28 @@ namespace clab::iot_services {
     static SemaphoreHandle_t reaction_mutex;
     static QueueHandle_t transition_queue;
     static std::atomic<uint32_t> dropped_transitions;
+    static reaction_action_handler_t action_handler;
+
+    static bool decode_action(std::string_view action, reaction_t &reaction) {
+        if (action.empty())
+            return true;
+
+        const auto separator = action.find(',');
+        const auto alias = action.substr(0, separator);
+        if (alias.size() != 7 || !alias.starts_with("custom") || alias.back() < '0' || alias.back() > '7')
+            return false;
+
+        if (separator != action.npos) {
+            const auto target = action.substr(separator + 1);
+            if (target.size() != 14 || target.size() > CONFIG_IOT_DEVICEUID_MAX_SIZE || !target.starts_with("R1") ||
+                    target.substr(2).find_first_not_of("0123456789ABCDEF") != target.npos)
+                return false;
+            target.copy(reaction.target, target.size());
+        }
+
+        alias.copy(reaction.command, alias.size());
+        return true;
+    }
 
     static esp_err_t decode_reaction(std::string_view encoded, reaction_t &reaction) {
         uint8_t buffer[RULE_TEXT_MAX_SIZE];
@@ -49,10 +73,12 @@ namespace clab::iot_services {
             return ESP_ERR_INVALID_ARG;
 
         const std::string_view text(reinterpret_cast<const char *>(buffer), size);
-        if (text.size() < 3 || text.front() != '{' || text.back() != '}')
+        const auto close = text.find('}');
+        if (text.size() < 3 || text.front() != '{' || close == text.npos ||
+                !decode_action(text.substr(close + 1), reaction))
             return ESP_ERR_INVALID_ARG;
 
-        const auto result = parse_rule_conditions(text.substr(1, text.size() - 2), reaction.conditions, true);
+        const auto result = parse_rule_conditions(text.substr(1, close - 1), reaction.conditions, true);
         if (result != ESP_OK)
             return result;
 
@@ -101,16 +127,27 @@ namespace clab::iot_services {
             if (xQueueReceive(transition_queue, &transition, portMAX_DELAY) != pdTRUE)
                 continue;
 
-            uint32_t matched = 0;
-            xSemaphoreTake(reaction_mutex, portMAX_DELAY);
-            for (size_t k = 0; k < reactions.size(); ++k)
-                if (matches(reactions[k], transition))
-                    matched |= uint32_t{1} << k;
-            xSemaphoreGive(reaction_mutex);
+            for (size_t k = 0; k < reactions.size(); ++k) {
+                char target[sizeof(reaction_t::target)];
+                char command[sizeof(reaction_t::command)];
+                xSemaphoreTake(reaction_mutex, portMAX_DELAY);
+                const auto &reaction = reactions[k];
+                const bool matched = matches(reaction, transition);
+                if (matched) {
+                    memcpy(target, reaction.target, sizeof(target));
+                    memcpy(command, reaction.command, sizeof(command));
+                }
+                xSemaphoreGive(reaction_mutex);
+                if (!matched)
+                    continue;
 
-            for (size_t k = 0; k < reactions.size(); ++k)
-                if ((matched & (uint32_t{1} << k)) != 0)
-                    ESP_LOGI(TAG, "react%u matched a local digital edge", static_cast<unsigned>(k));
+                ESP_LOGI(TAG, "react%u matched a local digital edge", static_cast<unsigned>(k));
+                if (command[0] != '\0') {
+                    const auto result = action_handler(k, target, command, transition.observed_us);
+                    if (result != ESP_OK)
+                        ESP_LOGW(TAG, "react%u action skipped: %s", static_cast<unsigned>(k), esp_err_to_name(result));
+                }
+            }
 
             const auto dropped = dropped_transitions.exchange(0, std::memory_order_relaxed);
             if (dropped != 0)
@@ -118,7 +155,10 @@ namespace clab::iot_services {
         }
     }
 
-    esp_err_t reaction_init() {
+    esp_err_t reaction_init(reaction_action_handler_t handler) {
+        if (!handler)
+            return ESP_ERR_INVALID_ARG;
+        action_handler = handler;
         reaction_mutex = xSemaphoreCreateMutex();
         if (!reaction_mutex)
             return ESP_ERR_NO_MEM;
@@ -153,6 +193,16 @@ namespace clab::iot_services {
         }
         io_set_digital_edge_listener(queue_transition);
         return ESP_OK;
+    }
+
+    bool reaction_is_current(size_t slot, int64_t observed_us) {
+        if (slot >= reactions.size())
+            return false;
+        xSemaphoreTake(reaction_mutex, portMAX_DELAY);
+        const auto &reaction = reactions[slot];
+        const bool current = reaction.enabled && observed_us > reaction.armed_after_us;
+        xSemaphoreGive(reaction_mutex);
+        return current;
     }
 
     esp_err_t reaction_save(size_t slot, std::string_view encoded) {

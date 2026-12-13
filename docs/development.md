@@ -184,11 +184,34 @@ pub prop/react0/desired "$(encode '{d[0]^;;;}')"
 pub prop/react1/desired "$(encode '{d[0]v;;;}')"
 ```
 
-Expect `react_limits/value` (default `AQgE`) and a `/value` echo for each definition. Press and hold the button, then release it. Expect exactly one `react0 matched a local digital edge` and one `react1 matched a local digital edge` when their respective logical transitions occur. Check the actual board polarity when comparing physical press and release.
+Expect `react_limits/value` (default `AggE` with custom actions enabled in format version 2) and a `/value` echo for each definition. Press and hold the button, then release it. Expect exactly one `react0 matched a local digital edge` and one `react1 matched a local digital edge` when their respective logical transitions occur. Check the actual board polarity when comparing physical press and release.
 
 With the default 80 ms digital debounce, return the switch to its logical low position. Expect the falling match and no additional rising match. If this particular switch still produces extra matches, try a longer **Digital input debounce (ms)** interval and repeat.
 
-Run `pub prop/react0/enabled 0` to pause and `pub prop/react0/enabled 1` to resume while holding the input. Verify the held level causes no match. Repeat with a reboot and while MQTT is unavailable. Try a threshold, a remote target, an out-of-range input, and a `ruleX` write containing an edge operator. Expect the invalid writes to leave the previously saved definitions intact.
+Run `pub prop/react0/enabled 0` to pause and `pub prop/react0/enabled 1` to resume while holding the input. Verify the held level causes no match. Repeat with a reboot and while MQTT is unavailable. Try a threshold on the edge, a remote condition target, an out-of-range input, and a `ruleX` write containing an edge operator. Expect the invalid writes to leave the previously saved definitions intact.
+
+#### Verify a local or remote Reaction command
+
+Use the same Bash variables and functions, a switch on DIN2, and an unloaded R1 output with zero start and stop delays. Configure a one-second command and its local Reaction:
+
+```bash
+pub prop/custom0/desired 'cgDoAwAA'
+pub prop/react0/desired "$(encode '{d[1]^;;;}custom0')"
+pub prop/react0/enabled 1
+```
+
+Set DIN2 low, then high, and hold it. Verify one approximately one-second pulse and one `react0 local custom0: accepted` log. Repeat with the MQTT broker unavailable after configuration.
+
+For the remote trial, connect a second relay to the same broker, configure `custom0` on that relay, and replace the local action on the source with a targeted action. Use the actual target UID in uppercase.
+
+```bash
+target_uid='<target-uid>'
+mosquitto_pub -h "$broker" -t "/dev/$target_uid/prop/custom0/desired" -m 'cgDoAwAA'
+pub prop/react0/desired "$(encode "{d[1]^;;;}custom0,$target_uid")"
+mosquitto_sub -h "$broker" -t "/dev/$target_uid/cmd/custom/+" -v
+```
+
+Expect one invocation for each qualifying press. If a distinct second press arrives before the one-second request ends, expect a `busy` response without extending the pulse. Repeat an edge while disconnected, restore the broker, and check that the old edge is not replayed. A fresh edge should work after both relays reconnect. Try an invalid target UID and alias, and verify a command action is rejected on `ruleX`.
 
 ### Timed MQTT command bench verification
 

@@ -1,6 +1,7 @@
 #include "plugin/custom_commands.h"
 #include "plugin/comm.h"
 #include "iot_services/ctrl_service.h"
+#include "iot_services/reaction_service.h"
 #include "iot_services/storage_service.h"
 
 #include "esp_log.h"
@@ -121,6 +122,28 @@ namespace clab::plugins {
             ESP_LOGW(TAG, "Unable to publish custom command result");
     }
 
+    static const char *run_command(std::string_view alias) {
+        uint8_t stored[encoded_definition_size];
+        size_t size = 0;
+        custom_definition_t definition;
+        if (read_definition(alias, stored, sizeof(stored), size, definition) != ESP_OK)
+            return "invalid";
+        return ctrl_start_timed_output(definition.output, definition.duration_ms) == ESP_OK ? "accepted" : "busy";
+    }
+
+    esp_err_t custom_command_dispatch(size_t reaction_slot, std::string_view target, std::string_view alias,
+            int64_t observed_us) {
+        if (!target.empty())
+            return comm_queue_reaction_command(reaction_slot, target, alias, observed_us);
+        if (!reaction_is_current(reaction_slot, observed_us))
+            return ESP_ERR_INVALID_STATE;
+
+        const std::string_view status = run_command(alias);
+        ESP_LOGI(TAG, "react%u local %.*s: %.*s", static_cast<unsigned>(reaction_slot),
+                static_cast<int>(alias.size()), alias.data(), static_cast<int>(status.size()), status.data());
+        return status == "accepted" ? ESP_OK : ESP_FAIL;
+    }
+
     void custom_command_execute(std::string_view payload) {
         if (payload.size() <= invocation_id_size || payload[invocation_id_size] != '|')
             return;
@@ -149,15 +172,8 @@ namespace clab::plugins {
         }
 
         const auto alias = payload.substr(invocation_id_size + 1);
-        uint8_t stored[encoded_definition_size];
-        size_t size = 0;
-        custom_definition_t definition;
-        const char *status = "invalid";
-        bool accepted = false;
-        if (read_definition(alias, stored, sizeof(stored), size, definition) == ESP_OK) {
-            accepted = ctrl_start_timed_output(definition.output, definition.duration_ms) == ESP_OK;
-            status = accepted ? "accepted" : "busy";
-        }
+        const auto status = run_command(alias);
+        const bool accepted = std::string_view(status) == "accepted";
 
         std::copy(id.begin(), id.end(), available->id.begin());
         available->expires_us = esp_timer_get_time() + deduplication_us;
