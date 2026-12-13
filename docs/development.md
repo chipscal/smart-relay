@@ -248,6 +248,19 @@ On Windows and Android, open a live relay running firmware with timed command su
 
 Execute each definition and check the relay and per-card result. Tap **Execute** repeatedly while its acknowledgment is pending and monitor the command topic for a single invocation. Invoke the other command on the same output while it is active and expect a busy rejection. Interrupt MQTT while waiting for a response, then reconnect. Verify that cached devices offer no command controls until fresh telemetry and capabilities arrive. Repeat with firmware that has no timed command capability and expect the Commands section to be hidden and no slot queries.
 
+#### Verify timed command deletion
+
+On Windows and Android, configure two timed commands on firmware with `custom_delete` support. Open the first command's editor and cancel **Delete command**. Verify both definitions remain. Repeat and confirm the delete. Check that the card disappears after the relay replies, the other command still works, and the vacant slot is reusable after reboot. Repeat a delete during an active pulse and verify the pulse completes on its original deadline. Open the same definition in two app instances, change it in one, then try deleting it from the stale editor. Expect a conflict and verify the new value remains. On older firmware with timed command support, expect the editor to hide **Delete command**.
+
+To check the wire behavior, use the Bash `broker`, `device`, and `custom0` setup from the timed command test. If the stored definition is still `cgD6AAAA`, send:
+
+```bash
+token=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+mosquitto_pub -h "$broker" -t "$device/prop/custom0/delete" -m "$token|cgD6AAAA"
+```
+
+Monitor `/prop/custom0/lifecycle` for the matching token and `ok`. A later query must report the slot vacant. Save the command again with a different duration and send the old expected definition with a fresh token. Expect `conflict` with the replacement intact. Try an out-of-range slot and expect rejection. Use an isolated bench broker for retained-message testing and clear the retained test frame afterward.
+
 ## Firmware boot smoke test
 
 [`pytest_smart_relay.py`](../smart-relay-esp32/pytest_smart_relay.py) observes the normal Smart Relay firmware over serial. Use one Smart Relay WiFi R1 rev. 0.1 with an ESP32-S3, its programmable serial connection, normal info-level boot logs, and disconnected output loads. Close any serial monitor that has the port open. The test works with or without a saved Wi-Fi profile and needs no broker, BLE scanner, or second board.

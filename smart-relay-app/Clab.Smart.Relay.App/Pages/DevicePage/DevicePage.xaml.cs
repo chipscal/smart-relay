@@ -261,7 +261,7 @@ namespace Clab.Smart.Relay.App
                 var endRule = DeviceTags.RULE1 + ruleSlots;
                 var endProgram = DeviceTags.PROG1 + programSlots;
                 var tags = new List<DeviceTags>(knownTags.Where(tag =>
-                        tag is not (DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS or DeviceTags.CUSTOM_LIMITS) &&
+                        tag is not (DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS or DeviceTags.CUSTOM_LIMITS or DeviceTags.CUSTOM_DELETE) &&
                         (tag < DeviceTags.CUSTOM0 || tag > DeviceTags.CUSTOM7) &&
                         (tag < endRule || tag > DeviceTags.RULE32) &&
                         (tag < endProgram || tag > DeviceTags.PROG32)));

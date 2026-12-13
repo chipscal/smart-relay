@@ -16,6 +16,7 @@ namespace Clab.Smart.Relay.App
         private TimedCommandLimits  _commandLimits;
         private TimedCommandRow[]   _renderedCommands = [];
         private bool               _scanningCommands;
+        private bool               _commandDeleteReported;
 
         private sealed record TimedCommandRow(DeviceTags Slot, TimedCommandDefinition Definition,
                 string StoredValue, bool Pending, string Message)
@@ -40,6 +41,7 @@ namespace Clab.Smart.Relay.App
         {
             _commandLimits = null;
             _scanningCommands = false;
+            _commandDeleteReported = false;
             _checkedCommandSlots.Clear();
             _pendingCommands.Clear();
             _commandMessages.Clear();
@@ -63,6 +65,11 @@ namespace Clab.Smart.Relay.App
                     return;
 
                 RenderTimedCommands(device, device.GetSnapshot().Properties);
+                var deletion = await device.QueryPropertyAsync(DeviceTags.CUSTOM_DELETE, cancellationToken);
+                if (_deviceWork != work || cancellationToken.IsCancellationRequested)
+                    return;
+                _commandDeleteReported = deletion == PropertyQueryResult.VALUE;
+
                 for (int k = 0; k < _commandLimits.SlotCount; k++)
                 {
                     if (cancellationToken.IsCancellationRequested || !_appState.CanOpenDevice(device))
@@ -170,7 +177,7 @@ namespace Clab.Smart.Relay.App
                 if (row != null)
                 {
                     await Navigation.PushModalAsync(new SetTimedCommandModal(_appState, device, row.Slot,
-                            row.StoredValue, row.Definition));
+                            row.StoredValue, row.Definition, _commandDeleteReported));
                     return;
                 }
 

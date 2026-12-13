@@ -269,7 +269,17 @@ namespace clab::plugins {
                         try_get_slot(std::string_view(alias).substr(program_prefix.size()), CONFIG_IOT_PROGRAM_MAX, slot));
         const char *response = "rejected";
         clab::iot_services::des_status_t requests = {};
-        if (valid_slot) {
+        if (std::string_view(alias).starts_with("custom")) {
+#if CONFIG_MQTT_PROTOCOL_5
+            if (deleting && !token.empty()) {
+                const auto result = custom_command_delete(alias, expected);
+                if (result == ESP_OK)
+                    response = "ok";
+                else if (result == ESP_ERR_INVALID_STATE)
+                    response = "conflict";
+            }
+#endif
+        } else if (valid_slot) {
             char record[automation_record_capacity];
             size_t size = 0;
             auto result = clab::iot_services::storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE,

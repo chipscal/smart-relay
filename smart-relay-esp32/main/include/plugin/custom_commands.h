@@ -9,7 +9,11 @@ namespace clab::plugins {
     /// @brief Validates and stores a custom output definition from a desired property.
     esp_err_t custom_command_save(std::string_view alias, std::string_view payload);
 
-    /// @brief Reads a validated definition or the custom_limits capability, encoded in Base64.
+    /// @brief Remove a definition if it still matches the expected encoded value.
+    /// @return ESP_ERR_INVALID_STATE if the stored definition differs.
+    esp_err_t custom_command_delete(std::string_view alias, std::string_view expected);
+
+    /// @brief Reads a validated definition or capability encoded in Base64.
     esp_err_t custom_command_read(std::string_view alias, uint8_t *buffer, size_t capacity, size_t &size);
 
     /// @brief Processes a complete non-retained invocation and submits the request to the output service.

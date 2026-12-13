@@ -118,9 +118,10 @@ namespace Clab.Smart.Relay.App
 
                     // The state broadcast normally precedes this reply. Apply the confirmed change
                     // here as well in case that broadcast was missed.
-                    if (_automationState is { } state)
+                    var isRule = operation.Slot is >= DeviceTags.RULE1 and <= DeviceTags.RULE32;
+                    var isProgram = operation.Slot is >= DeviceTags.PROG1 and <= DeviceTags.PROG32;
+                    if ((isRule || isProgram) && _automationState is { } state)
                     {
-                        var isRule = operation.Slot >= DeviceTags.RULE1 && operation.Slot <= DeviceTags.RULE32;
                         var bit = 1u << (operation.Slot - (isRule ? DeviceTags.RULE1 : DeviceTags.PROG1));
                         var occupied = isRule ? state.OccupiedRules : state.OccupiedPrograms;
                         var paused = isRule ? state.PausedRules : state.PausedPrograms;
@@ -137,10 +138,16 @@ namespace Clab.Smart.Relay.App
             return Task.CompletedTask;
         }
 
-        internal async Task<AutomationResult> ChangeAutomationAsync(DeviceTags slot, string expected, bool? enabled,
+        internal Task<AutomationResult> ChangeAutomationAsync(DeviceTags slot, string expected, bool? enabled,
+                CancellationToken cancellationToken) =>
+                GetAutomationEnabled(slot).HasValue
+                        ? SendLifecycleOperationAsync(slot, expected, enabled, cancellationToken)
+                        : Task.FromResult<AutomationResult>(null);
+
+        private async Task<AutomationResult> SendLifecycleOperationAsync(DeviceTags slot, string expected, bool? enabled,
                 CancellationToken cancellationToken)
         {
-            if (GetAutomationEnabled(slot) == null || string.IsNullOrEmpty(expected))
+            if (string.IsNullOrEmpty(expected))
                 return null;
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _mqttClient.SessionClosedToken);
