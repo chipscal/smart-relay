@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <mutex>
 
 namespace clab::plugins {
     using namespace clab::iot_services;
@@ -26,6 +27,7 @@ namespace clab::plugins {
     static constexpr uint32_t minimum_duration_ms = (1000 + configTICK_RATE_HZ - 1) / configTICK_RATE_HZ;
     static constexpr uint32_t maximum_duration_ms = 60000;
     static constexpr int64_t deduplication_us = 60000000;
+    static std::mutex definition_mutex;
 
     struct custom_definition_t {
         port_def_t output;
@@ -81,7 +83,28 @@ namespace clab::plugins {
 
         char key[8] = {};
         alias.copy(key, alias.size());
+        const std::lock_guard lock(definition_mutex);
         return storage_db_set(CONFIG_IOT_IO_STORAGE_NAMESPACE, key, payload.data(), payload.size());
+    }
+
+    esp_err_t custom_command_delete(std::string_view alias, std::string_view expected) {
+        if (!valid_alias(alias) || expected.size() != encoded_definition_size)
+            return ESP_ERR_INVALID_ARG;
+
+        char key[8] = {};
+        alias.copy(key, alias.size());
+        char stored[encoded_definition_size];
+        size_t size = 0;
+        const std::lock_guard lock(definition_mutex);
+        const auto result = storage_db_get(CONFIG_IOT_IO_STORAGE_NAMESPACE, key, stored, sizeof(stored), &size);
+        if (result == ESP_ERR_NVS_NOT_FOUND)
+            return ESP_OK;
+        if (result != ESP_OK)
+            return result;
+        if (expected != std::string_view(stored, size))
+            return ESP_ERR_INVALID_STATE;
+
+        return storage_db_remove(CONFIG_IOT_IO_STORAGE_NAMESPACE, key);
     }
 
     static esp_err_t read_definition(std::string_view alias, uint8_t *buffer, size_t capacity,
@@ -108,6 +131,10 @@ namespace clab::plugins {
             write_le32(limits + 6, maximum_duration_ms);
             return mbedtls_base64_encode(buffer, capacity, &size, limits, sizeof(limits)) == 0 ? ESP_OK : ESP_FAIL;
         }
+        if (alias == "custom_delete") {
+            const uint8_t version = 1;
+            return mbedtls_base64_encode(buffer, capacity, &size, &version, sizeof(version)) == 0 ? ESP_OK : ESP_FAIL;
+        }
 
         custom_definition_t definition;
         return read_definition(alias, buffer, capacity, size, definition);
@@ -126,6 +153,7 @@ namespace clab::plugins {
         uint8_t stored[encoded_definition_size];
         size_t size = 0;
         custom_definition_t definition;
+        const std::lock_guard lock(definition_mutex);
         if (read_definition(alias, stored, sizeof(stored), size, definition) != ESP_OK)
             return "invalid";
         return ctrl_start_timed_output(definition.output, definition.duration_ms) == ESP_OK ? "accepted" : "busy";

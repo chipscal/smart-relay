@@ -74,6 +74,8 @@ namespace Clab.Smart.Relay.App
             DeviceTags tag;
             if (alias == "custom_limits")
                 tag = DeviceTags.CUSTOM_LIMITS;
+            else if (alias == "custom_delete")
+                tag = DeviceTags.CUSTOM_DELETE;
             else if (alias.Length == 7 && alias.StartsWith("custom", StringComparison.Ordinal) && alias[6] is >= '0' and <= '7')
                 tag = DeviceTags.CUSTOM0 + (alias[6] - '0');
             else
@@ -85,6 +87,16 @@ namespace Clab.Smart.Relay.App
             if (removed)
                 OnPropertyChanged?.Invoke(this, EventArgs.Empty);
         }
+
+        internal bool CanDeleteTimedCommand(DeviceTags slot)
+        {
+            lock (_stateLock)
+                return GetTimedCommandLimits()?.Supports(slot) == true &&
+                        Properties.TryGetValue(DeviceTags.CUSTOM_DELETE, out var property) && property.Value == "AQ==";
+        }
+
+        internal Task<AutomationResult> DeleteTimedCommandAsync(DeviceTags slot, string expected, CancellationToken cancellationToken) =>
+                CanDeleteTimedCommand(slot) ? SendLifecycleOperationAsync(slot, expected, null, cancellationToken) : Task.FromResult<AutomationResult>(null);
 
         internal async Task<TimedCommandResult> ExecuteTimedCommandAsync(DeviceTags slot, CancellationToken cancellationToken)
         {
