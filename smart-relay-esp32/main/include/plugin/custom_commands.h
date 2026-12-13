@@ -14,4 +14,8 @@ namespace clab::plugins {
 
     /// @brief Processes a complete non-retained invocation and submits the request to the output service.
     void custom_command_execute(std::string_view payload);
+
+    /// @brief Dispatch a Reaction action locally or to the specified MQTT target.
+    esp_err_t custom_command_dispatch(size_t reaction_slot, std::string_view target, std::string_view alias,
+            int64_t observed_us);
 }

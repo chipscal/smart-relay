@@ -66,7 +66,7 @@ static void run_network(void *arg) {
 
     ESP_ERROR_CHECK(clab::plugins::control_plugin());
     ESP_ERROR_CHECK(clab::plugins::comm_mqtt_client_start(broker_address, broker_port));
-    clab::iot_services::io_set_input_listener(xTaskGetCurrentTaskHandle());
+    clab::iot_services::io_set_input_listener(xTaskGetCurrentTaskHandle(), clab::plugins::comm_telemetry_ready);
 
     if (is_local_broker) {
         const auto result = clab::plugins::mqtt_bridge_start();
@@ -86,7 +86,10 @@ static void run_network(void *arg) {
         const auto pulse_elapsed = before_wait - last_pulse_save;
         const auto until_pulse_save = pulse_elapsed < retry_ticks ? retry_ticks - pulse_elapsed : 0;
         const auto wait = until_pulse_save < until_periodic ? until_pulse_save : until_periodic;
-        pending |= ulTaskNotifyTake(pdTRUE, wait) != 0;
+        uint32_t notifications = 0;
+        xTaskNotifyWait(0, UINT32_MAX, &notifications, wait);
+        pending |= (notifications & clab::plugins::comm_telemetry_ready) != 0;
+        clab::plugins::comm_service_reaction_commands();
         const auto now = xTaskGetTickCount();
         const bool periodic_due = now - last_periodic >= periodic_ticks;
         const bool save_pulses = now - last_pulse_save >= retry_ticks;

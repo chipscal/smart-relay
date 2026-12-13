@@ -73,7 +73,7 @@ namespace clab::iot_services {
     esp_err_t ctrl_start_outputs(des_status_t restored);
 
     /// @brief Notify the network task when the physical output masks change.
-    void ctrl_set_output_listener(TaskHandle_t listener);
+    void ctrl_set_output_listener(TaskHandle_t listener, uint32_t notification);
 
     /// @brief Queue a transient local output request with the output task.
     /// @return ESP_ERR_INVALID_STATE while the output already has a timed request.

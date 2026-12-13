@@ -108,7 +108,7 @@ namespace clab::plugins {
     }
 
     esp_err_t control_plugin() {
-        clab::iot_services::ctrl_set_output_listener(xTaskGetCurrentTaskHandle());
+        clab::iot_services::ctrl_set_output_listener(xTaskGetCurrentTaskHandle(), comm_telemetry_ready);
         if (!control_mutex) {
             control_mutex = xSemaphoreCreateMutex();
             if (!control_mutex)
@@ -636,7 +636,7 @@ namespace clab::plugins {
                     property_found = mbedtls_base64_encode(property_buffer, sizeof(property_buffer),
                             &out_size, limits, sizeof(limits)) == 0;
                 } else if (alias == reaction_limits_alias) {
-                    const uint8_t limits[] = {1, CONFIG_IOT_REACTION_MAX, CONFIG_IOT_REACTION_SIZE};
+                    const uint8_t limits[] = {2, CONFIG_IOT_REACTION_MAX, CONFIG_IOT_REACTION_SIZE};
                     property_found = mbedtls_base64_encode(property_buffer, sizeof(property_buffer),
                             &out_size, limits, sizeof(limits)) == 0;
                 } else if (alias == program_limits_alias) {

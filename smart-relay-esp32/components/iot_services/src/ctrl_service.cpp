@@ -45,6 +45,7 @@ namespace clab::iot_services {
     static des_status_t fixed_outputs;
     static TaskHandle_t output_task_handle;
     static TaskHandle_t output_listener;
+    static uint32_t output_notification;
     static SemaphoreHandle_t refresh_done;
     static uint32_t refresh_latches;
     static uint32_t latch_faults;
@@ -789,7 +790,7 @@ namespace clab::iot_services {
                 xSemaphoreGive(refresh_done);
             }
             if (output_listener && (physical.relay_mask != previous.relay_mask || physical.latch_mask != previous.latch_mask))
-                xTaskNotifyGive(output_listener);
+                xTaskNotify(output_listener, output_notification, eSetBits);
             previous = physical;
             xSemaphoreGive(ctrl_mutex);
 
@@ -828,9 +829,10 @@ namespace clab::iot_services {
         return wait_for_refresh();
     }
 
-    void ctrl_set_output_listener(TaskHandle_t listener) {
+    void ctrl_set_output_listener(TaskHandle_t listener, uint32_t notification) {
         xSemaphoreTake(ctrl_mutex, portMAX_DELAY);
         output_listener = listener;
+        output_notification = notification;
         xSemaphoreGive(ctrl_mutex);
     }
 

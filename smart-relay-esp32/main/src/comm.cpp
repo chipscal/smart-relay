@@ -3,7 +3,10 @@
 
 #include "esp_system.h"
 #include "esp_log.h"
+#include "esp_random.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "mbedtls/base64.h"
 #include "esp_mac.h"
@@ -13,6 +16,7 @@
 #include <string_view>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <unordered_map>
 #include <vector>
@@ -23,6 +27,7 @@
 #include "iot_services/storage_service.h"
 #include "iot_services/wifi_service.h"
 #include "iot_services/board.h"
+#include "iot_services/reaction_service.h"
 
 #include "mosq_broker_c_api.h"
 #include "mqtt_client.h"
@@ -43,6 +48,20 @@ namespace clab::plugins {
     TaskHandle_t                        comm_mqtt_broker_task_handle = NULL;
 
     esp_mqtt_client_handle_t            comm_mqtt_client_handle = NULL;
+
+    struct reaction_command_t {
+        int64_t observed_us;
+        size_t  slot;
+        char    target[CONFIG_IOT_DEVICEUID_MAX_SIZE + 1];
+        char    alias[8];
+    };
+
+    static constexpr int64_t reaction_lifetime_us = 2000000;
+    static constexpr int64_t reconnect_delay_us = 10000000;
+    static QueueHandle_t reaction_commands;
+    static TaskHandle_t network_task;
+    static std::atomic<int64_t> connected_since_us;
+    static std::atomic<int64_t> reconnect_due_us;
 
     std::unordered_map<std::string, comm_message_callback_t>  comm_callbacks;
 
@@ -132,6 +151,8 @@ namespace clab::plugins {
         esp_mqtt_client_handle_t client = event->client;
         switch ((esp_mqtt_event_id_t)event_id) {
         case MQTT_EVENT_CONNECTED: {
+            connected_since_us.store(esp_timer_get_time());
+            reconnect_due_us.store(0);
             ESP_LOGI(TAG, "MQTT_EVENT_CONNECTED");
             if (comm_callbacks.empty())
                 break;
@@ -157,6 +178,8 @@ namespace clab::plugins {
             break;
         }
         case MQTT_EVENT_DISCONNECTED:
+            connected_since_us.store(0);
+            reconnect_due_us.store(esp_timer_get_time() + reconnect_delay_us);
             ESP_LOGI(TAG, "MQTT_EVENT_DISCONNECTED");
             break;
         case MQTT_EVENT_SUBSCRIBED:
@@ -217,6 +240,11 @@ namespace clab::plugins {
     }
 
     esp_err_t comm_mqtt_client_start(const char *broker_address, uint32_t broker_port) {
+        network_task = xTaskGetCurrentTaskHandle();
+        reaction_commands = xQueueCreate(CONFIG_IOT_REACTION_MAX, sizeof(reaction_command_t));
+        if (!reaction_commands)
+            return ESP_ERR_NO_MEM;
+
         esp_mqtt_client_config_t mqtt_cfg = {
             .broker = {
                 .address = {
@@ -226,6 +254,8 @@ namespace clab::plugins {
                 }
             }
         };
+        // Only the network task reconnects, so a QoS 0 Reaction publish cannot cross sessions.
+        mqtt_cfg.network.disable_auto_reconnect = true;
 #if CONFIG_MQTT_PROTOCOL_5
         mqtt_cfg.session.protocol_ver = MQTT_PROTOCOL_V_5;
 #endif
@@ -262,6 +292,63 @@ namespace clab::plugins {
         }
 
         return ESP_OK;
+    }
+
+    static bool is_live_reaction(int64_t observed_us) {
+        const auto connected = connected_since_us.load();
+        return connected != 0 && observed_us > connected &&
+                esp_timer_get_time() - observed_us <= reaction_lifetime_us;
+    }
+
+    esp_err_t comm_queue_reaction_command(size_t slot, std::string_view target, std::string_view alias, int64_t observed_us) {
+        if (!is_live_reaction(observed_us))
+            return ESP_ERR_INVALID_STATE;
+
+        reaction_command_t command {};
+        if (target.empty() || target.size() >= sizeof(command.target) || alias.size() >= sizeof(command.alias))
+            return ESP_ERR_INVALID_ARG;
+
+        command.observed_us = observed_us;
+        command.slot = slot;
+        target.copy(command.target, target.size());
+        alias.copy(command.alias, alias.size());
+        if (xQueueSend(reaction_commands, &command, 0) != pdTRUE)
+            return ESP_ERR_NO_MEM;
+
+        xTaskNotify(network_task, comm_reaction_ready, eSetBits);
+        return ESP_OK;
+    }
+
+    void comm_service_reaction_commands() {
+        reaction_command_t command;
+        while (xQueueReceive(reaction_commands, &command, 0) == pdTRUE) {
+            if (!is_live_reaction(command.observed_us) ||
+                    !clab::iot_services::reaction_is_current(command.slot, command.observed_us))
+                continue;
+
+            static constexpr char hex[] = "0123456789abcdef";
+            uint8_t random[16];
+            char payload[2 * sizeof(random) + 1 + sizeof(command.alias)];
+            esp_fill_random(random, sizeof(random));
+            for (size_t k = 0; k < sizeof(random); ++k) {
+                payload[k * 2]     = hex[random[k] >> 4];
+                payload[k * 2 + 1] = hex[random[k] & 15];
+            }
+            const auto payload_size = 2 * sizeof(random) + snprintf(payload + 2 * sizeof(random),
+                    sizeof(payload) - 2 * sizeof(random), "|%s", command.alias);
+
+            char topic[sizeof("/dev//cmd/custom/exec") + CONFIG_IOT_DEVICEUID_MAX_SIZE];
+            snprintf(topic, sizeof(topic), "/dev/%s/cmd/custom/exec", command.target);
+            if (comm_pub_message(topic, reinterpret_cast<const uint8_t *>(payload), payload_size) == ESP_OK)
+                ESP_LOGI(TAG, "react%u sent %s to %s", static_cast<unsigned>(command.slot), command.alias, command.target);
+        }
+
+        auto due = reconnect_due_us.load();
+        if (due != 0 && esp_timer_get_time() >= due && reconnect_due_us.compare_exchange_strong(due, 0) &&
+                esp_mqtt_client_reconnect(comm_mqtt_client_handle) != ESP_OK) {
+            int64_t idle = 0;
+            reconnect_due_us.compare_exchange_strong(idle, esp_timer_get_time() + reconnect_delay_us);
+        }
     }
 
     esp_err_t comm_pub_telemetry(bool save_pulses) {
