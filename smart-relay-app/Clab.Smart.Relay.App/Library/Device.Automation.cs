@@ -37,6 +37,9 @@ namespace Clab.Smart.Relay.App
 
         internal bool? GetAutomationEnabled(DeviceTags slot)
         {
+            if (slot is >= DeviceTags.REACT0 and <= DeviceTags.REACT31)
+                return GetReactionEnabled(slot);
+
             lock (_stateLock)
             {
                 if (_automationState is not { } state)

@@ -131,13 +131,10 @@ namespace Clab.Smart.Relay.App
             if (row.Message != null)
                 description.Children.Add(new Label { Text = row.Message });
 
-            var edit = (ImageButton)((DataTemplate)Resources["TimedCommandEditButtonTemplate"]).CreateContent();
-            edit.IsEnabled = !row.Pending;
-            var execute = new Button { Text = "Execute", IsEnabled = !row.Pending };
-            SemanticProperties.SetDescription(edit, $"Edit command {row.Index}");
-            SemanticProperties.SetDescription(execute, $"Execute command {row.Index}");
-            edit.Clicked += async (_, _) => await OpenTimedCommandEditorAsync(row);
-            execute.Clicked += async (_, _) => await ExecuteTimedCommandAsync(device, row);
+            var menu = new Button { Text = "Actions", IsEnabled = !row.Pending };
+            menu.SetDynamicResource(WidthRequestProperty, "DeviceCardActionWidth");
+            SemanticProperties.SetDescription(menu, $"Actions for command {row.Index}");
+            menu.Clicked += async (_, _) => await OpenTimedCommandActionsAsync(device, row);
 
             if (row.Pending)
                 description.Children.Add(new Label { Text = "Sending…" });
@@ -148,17 +145,65 @@ namespace Clab.Smart.Relay.App
                 FontAttributes = FontAttributes.Bold,
                 HorizontalTextAlignment = TextAlignment.Center
             };
-            var actions = new Grid
-            {
-                ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Auto) },
-                RowDefinitions = { new(GridLength.Auto), new(GridLength.Auto) },
-                ColumnSpacing = 4,
-                RowSpacing = 6
-            };
-            actions.Add(output, 1, 0);
-            actions.Add(edit, 0, 1);
-            actions.Add(execute, 1, 1);
+            var actions = new VerticalStackLayout { Spacing = 6, Children = { output, menu } };
             return new DeviceSlotCard { Index = row.Index, Details = description, Actions = actions };
+        }
+
+        private async Task OpenTimedCommandActionsAsync(Device device, TimedCommandRow row)
+        {
+            if (_isChangingAutomation || _isOpeningEditor || _isEditingProperty || !_isVisible ||
+                    _device != device || !_appState.CanOpenDevice(device) || _pendingCommands.Contains(row.Slot))
+                return;
+
+            var cancellationToken = _deviceWork.Token;
+            var title = HumanInteractions.ConvertTagToHuman(row.Slot);
+            var canDelete = _commandDeleteReported && device.CanDeleteTimedCommand(row.Slot);
+            _isChangingAutomation = true;
+            string action;
+            try
+            {
+                action = await ShowSlotActionsAsync(title, canDelete ? ["Execute", "Edit", "Delete"] : ["Execute", "Edit"]);
+                if (action == "Delete" && !cancellationToken.IsCancellationRequested)
+                    await DeleteTimedCommandAsync(device, row, title, cancellationToken);
+            }
+            finally
+            {
+                _isChangingAutomation = false;
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+                return;
+            if (action == "Edit")
+                await OpenTimedCommandEditorAsync(row);
+            else if (action == "Execute")
+                await ExecuteTimedCommandAsync(device, row);
+        }
+
+        private async Task DeleteTimedCommandAsync(Device device, TimedCommandRow row, string title,
+                CancellationToken cancellationToken)
+        {
+            if (!await DisplayAlertAsync($"Delete {title}?",
+                    "This removes the command from the relay and frees its slot.", "Delete", "Cancel") ||
+                    cancellationToken.IsCancellationRequested || !_appState.CanOpenDevice(device))
+                return;
+
+            var result = await device.DeleteTimedCommandAsync(row.Slot, row.StoredValue, cancellationToken);
+            if (result?.Applied == true || cancellationToken.IsCancellationRequested)
+                return;
+
+            var current = await device.QueryPropertyAsync(row.Slot, cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+                return;
+
+            var message = result?.Status switch
+            {
+                "conflict" => "This command slot changed on the relay. Review the current command and try again.",
+                "rejected" => "The relay rejected the deletion.",
+                _          => current == PropertyQueryResult.NOT_FOUND
+                        ? "The relay reports this slot is empty."
+                        : "The relay did not confirm the deletion. Check the command before retrying."
+            };
+            await DisplayAlertAsync(title, message, "Close");
         }
 
         private async Task OpenTimedCommandEditorAsync(TimedCommandRow row)
@@ -177,7 +222,7 @@ namespace Clab.Smart.Relay.App
                 if (row != null)
                 {
                     await Navigation.PushModalAsync(new SetTimedCommandModal(_appState, device, row.Slot,
-                            row.StoredValue, row.Definition, _commandDeleteReported));
+                            row.StoredValue, row.Definition));
                     return;
                 }
 

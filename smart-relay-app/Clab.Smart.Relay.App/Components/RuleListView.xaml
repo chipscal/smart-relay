@@ -27,7 +27,8 @@
                         <app:DeviceSlotCard.Actions>
                             <VerticalStackLayout Spacing="6">
                                 <Label Text="{Binding Action}" FontAttributes="Bold" HorizontalOptions="Center" />
-                                <Button Text="{Binding ActionButtonText}" CommandParameter="{Binding .}" Clicked="EditRuleClicked" />
+                                <Button Text="{Binding ActionButtonText}" WidthRequest="{StaticResource DeviceCardActionWidth}"
+                                        CommandParameter="{Binding .}" Clicked="EditRuleClicked" />
                             </VerticalStackLayout>
                         </app:DeviceSlotCard.Actions>
                     </app:DeviceSlotCard>

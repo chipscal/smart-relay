@@ -233,6 +233,7 @@ public partial class Device(string deviceUID, MQTTClient mqttClient)
             if (request.Value != null)
             {
                 ForgetMissingTimedCommand(request.Key);
+                ForgetMissingReaction(request.Key);
                 CompletePropertyQuery(request.Key, request.Value, PropertyQueryResult.NOT_FOUND);
             }
         }

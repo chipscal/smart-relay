@@ -6,6 +6,7 @@
     xmlns:common="clr-namespace:Clab.Smart.Relay.App.Common">
 
     <common:EditorWidthConverter x:Key="EditorWidthConverter" />
+    <x:Double x:Key="DeviceCardActionWidth">80</x:Double>
 
     <Style x:Key="DeviceSlotPrimaryText" TargetType="Label">
         <Setter Property="FontSize" Value="{OnIdiom Phone=17, Default=20}" />
@@ -171,7 +172,7 @@
         <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Black}}" />
     </Style>
 
-    <Style TargetType="ImageButton">
+    <Style x:Key="DefaultImageButton" TargetType="ImageButton">
         <Setter Property="Opacity" Value="1" />
         <Setter Property="BorderColor" Value="Transparent"/>
         <Setter Property="BorderWidth" Value="0"/>
@@ -200,6 +201,20 @@
                 </VisualStateGroup>
             </VisualStateGroupList>
         </Setter>
+    </Style>
+
+    <Style TargetType="ImageButton" BasedOn="{StaticResource DefaultImageButton}" />
+
+    <Style x:Key="CircularConditionButton" TargetType="ImageButton" BasedOn="{StaticResource DefaultImageButton}">
+        <Setter Property="WidthRequest" Value="44" />
+        <Setter Property="HeightRequest" Value="44" />
+        <Setter Property="Padding" Value="10" />
+        <Setter Property="CornerRadius" Value="22" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light=#0F000000, Dark=#0FFFFFFF}" />
+    </Style>
+
+    <Style x:Key="RemoveConditionButton" TargetType="ImageButton" BasedOn="{StaticResource CircularConditionButton}">
+        <Setter Property="Source" Value="trash_button_primary.png" />
     </Style>
 
     <Style TargetType="Label">

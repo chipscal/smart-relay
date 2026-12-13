@@ -217,7 +217,7 @@ namespace Clab.Smart.Relay.App
 
         private async void OnEditConditionClicked(object sender, EventArgs e)
         {
-            if (sender is Button { CommandParameter: DeviceUnaryConditionInfo condition })
+            if (sender is ImageButton { CommandParameter: DeviceUnaryConditionInfo condition })
                 await EditConditionAsync(condition.Index, condition);
         }
 

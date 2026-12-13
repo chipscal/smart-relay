@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="Clab.Smart.Relay.App.SetRuleModal"
              xmlns:app="clr-namespace:Clab.Smart.Relay.App"
+             xmlns:mi="http://www.aathifmahir.com/dotnet/2022/maui/icons"
              xmlns:common="clr-namespace:Clab.Smart.Relay.App.Common">
 
     <ContentPage.Resources>
@@ -78,9 +79,10 @@
                                         </HorizontalStackLayout>
                                     </VerticalStackLayout>
                                     <HorizontalStackLayout Grid.Column="1" Spacing="6" VerticalOptions="Center">
-                                        <Button Text="Edit" CommandParameter="{Binding .}" Clicked="OnEditConditionClicked" />
-                                        <ImageButton Source="trash_button_primary.png"
-                                                     HeightRequest="44" WidthRequest="44" Padding="10"
+                                        <ImageButton Style="{StaticResource CircularConditionButton}" Source="{mi:Material Icon=Edit}"
+                                                     SemanticProperties.Description="Edit condition" ToolTipProperties.Text="Edit condition"
+                                                     CommandParameter="{Binding .}" Clicked="OnEditConditionClicked" />
+                                        <ImageButton Style="{StaticResource RemoveConditionButton}"
                                                      SemanticProperties.Description="Remove condition"
                                                      CommandParameter="{Binding .}" Clicked="OnDeleteConditionClicked" />
                                     </HorizontalStackLayout>

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:app="clr-namespace:Clab.Smart.Relay.App"
+             xmlns:mi="http://www.aathifmahir.com/dotnet/2022/maui/icons"
+             x:Class="Clab.Smart.Relay.App.SetReactionModal">
+    <ContentPage.Resources>
+        <DataTemplate x:Key="ConditionEditTemplate">
+            <ImageButton Style="{StaticResource CircularConditionButton}" Source="{mi:Material Icon=Edit}"
+                         SemanticProperties.Description="Edit condition" ToolTipProperties.Text="Edit condition" />
+        </DataTemplate>
+        <DataTemplate x:Key="ConditionDoneTemplate">
+            <ImageButton Style="{StaticResource CircularConditionButton}" Source="{mi:Material Icon=Check}"
+                         SemanticProperties.Description="Done editing condition" ToolTipProperties.Text="Done editing condition" />
+        </DataTemplate>
+    </ContentPage.Resources>
+    <ScrollView x:Name="EditorViewport">
+        <Grid ColumnDefinitions="*,2*,*" RowDefinitions="*,Auto,*" Padding="20"
+              MinimumHeightRequest="{Binding Source={Reference EditorViewport}, Path=Height}">
+            <VerticalStackLayout Spacing="12"
+                                 Style="{OnIdiom Phone={StaticResource DeviceEditorLayout}, Default={StaticResource AdaptiveDeviceEditorLayout}}">
+                <app:DeviceHeaderView Title="{Binding DeviceUID}" Model="{Binding ModelName}" />
+                <Label Text="{Binding ReactionName}" Style="{StaticResource Headline}" SemanticProperties.HeadingLevel="Level2" />
+                <Label Text="Trigger" FontSize="18" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                    <Picker x:Name="InputPicker" Title="Digital input" SemanticProperties.Description="Trigger input" />
+                    <Picker x:Name="EdgePicker" Grid.Column="1" Title="Transition" SemanticProperties.Description="Trigger transition" />
+                </Grid>
+                <VerticalStackLayout x:Name="ConditionSection" Spacing="8">
+                    <app:DeviceSlotSectionHeader x:Name="ConditionHeading" Title="Conditions at the trigger" Padding="0"
+                                                 AddDescription="Add condition" AddClicked="OnAddConditionClicked" />
+                    <VerticalStackLayout x:Name="ConditionRows" Spacing="8" />
+                </VerticalStackLayout>
+                <VerticalStackLayout x:Name="ActionSection" Spacing="8">
+                    <Label Text="Action" FontSize="18" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <Picker x:Name="TargetPicker" Title="Action or command destination" SelectedIndexChanged="OnTargetChanged" />
+                        <ImageButton Grid.Column="1" Source="{mi:Material Icon=Refresh}" WidthRequest="44" HeightRequest="44"
+                                     CornerRadius="22" Padding="10" VerticalOptions="End"
+                                     BackgroundColor="{AppThemeBinding Light=#0F000000, Dark=#0FFFFFFF}"
+                                     SemanticProperties.Description="Refresh relays and commands"
+                                     ToolTipProperties.Text="Refresh relays and commands" Clicked="OnRefreshCommandsClicked" />
+                    </Grid>
+                    <Picker x:Name="CommandPicker" Title="Command" IsVisible="False" />
+                    <Label x:Name="CommandStatus" IsVisible="False" />
+                </VerticalStackLayout>
+                <Label x:Name="StatusLabel" IsVisible="False" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                    <Button x:Name="CancelBtn" Text="Cancel" Clicked="OnCancelClicked" />
+                    <Button x:Name="SaveBtn" Grid.Column="1" Text="Save" Clicked="OnSaveClicked" />
+                </Grid>
+            </VerticalStackLayout>
+        </Grid>
+    </ScrollView>
+</ContentPage>

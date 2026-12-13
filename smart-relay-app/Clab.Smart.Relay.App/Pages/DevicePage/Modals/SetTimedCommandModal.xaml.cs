@@ -11,7 +11,6 @@ namespace Clab.Smart.Relay.App
         private readonly Device     _device;
         private readonly DeviceTags _slot;
         private readonly string     _original;
-        private readonly bool       _deleteReported;
 
         private CancellationTokenSource _operation;
         private bool _isVisible;
@@ -20,16 +19,15 @@ namespace Clab.Smart.Relay.App
 
         public string DeviceUID   => _device.DeviceUID;
         public string ModelName   { get; }
-        public string CommandName => $"Command {_slot - DeviceTags.CUSTOM0 + 1}";
+        public string CommandName => HumanInteractions.ConvertTagToHuman(_slot);
 
         internal SetTimedCommandModal(AppState appState, Device device, DeviceTags slot, string original,
-                TimedCommandDefinition definition, bool deleteReported = false)
+                TimedCommandDefinition definition)
         {
             _appState = appState;
             _device = device;
             _slot = slot;
             _original = original;
-            _deleteReported = deleteReported;
             ModelName = device.GetSnapshot().ModelName;
 
             InitializeComponent();
@@ -83,8 +81,6 @@ namespace Clab.Smart.Relay.App
             OutputPicker.IsEnabled = SaveBtn.IsEnabled = available && _operation == null && OutputPicker.Items.Count != 0;
             DurationEntry.IsEnabled = OutputPicker.IsEnabled;
             CancelBtn.IsEnabled = _operation == null;
-            DeleteBtn.IsVisible = _original != null && _deleteReported && _device.CanDeleteTimedCommand(_slot);
-            DeleteBtn.IsEnabled = available && _operation == null;
         }
 
         private void UpdateOutputs(DeviceTags? selected)
@@ -143,52 +139,6 @@ namespace Clab.Smart.Relay.App
                     ShowStatus(result == IndexedSaveResult.SLOT_CHANGED
                             ? "This command slot changed on the relay. Close and reopen the editor."
                             : "The relay did not confirm the command definition. Check the connection and try again.");
-            }
-            finally
-            {
-                _operation = null;
-                UpdateAvailability();
-            }
-        }
-
-        private async void OnDeleteClicked(object sender, EventArgs e)
-        {
-            if (!_isVisible || _operation != null || _original == null || !_deleteReported ||
-                    !_appState.CanOpenDevice(_device) || !_device.CanDeleteTimedCommand(_slot))
-                return;
-
-            using var cancellation = new CancellationTokenSource();
-            _operation = cancellation;
-            UpdateAvailability();
-            try
-            {
-                if (!await DisplayAlertAsync($"Delete {CommandName.ToLowerInvariant()}?",
-                        "This removes the command from the relay and frees its slot.", "Delete", "Cancel") ||
-                        cancellation.IsCancellationRequested || !_appState.CanOpenDevice(_device))
-                    return;
-
-                ShowStatus("Waiting for relay confirmation…");
-                var result = await _device.DeleteTimedCommandAsync(_slot, _original, cancellation.Token);
-                if (!_isVisible || cancellation.IsCancellationRequested)
-                    return;
-                if (result?.Applied == true)
-                {
-                    await Navigation.PopModalAsync();
-                    return;
-                }
-
-                var current = await _device.QueryPropertyAsync(_slot, cancellation.Token);
-                if (!_isVisible || cancellation.IsCancellationRequested)
-                    return;
-
-                ShowStatus(result?.Status switch
-                {
-                    "conflict" => "This command slot changed on the relay. Close and reopen the editor.",
-                    "rejected" => "The relay rejected the deletion.",
-                    _          => current == PropertyQueryResult.NOT_FOUND
-                            ? "The relay reports this slot is empty. Close the editor to refresh the list."
-                            : "The relay did not confirm the deletion. Check the command before retrying."
-                });
             }
             finally
             {

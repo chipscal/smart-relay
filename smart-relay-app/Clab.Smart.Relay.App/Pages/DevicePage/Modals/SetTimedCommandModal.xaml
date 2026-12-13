@@ -20,8 +20,6 @@
                     <Button x:Name="CancelBtn" Text="Cancel" Clicked="OnCancelClicked" />
                     <Button x:Name="SaveBtn" Grid.Column="1" Text="Save" Clicked="OnSaveClicked" />
                 </Grid>
-                <Button x:Name="DeleteBtn" Text="Delete command" HorizontalOptions="Start"
-                        IsVisible="False" Clicked="OnDeleteClicked" />
             </VerticalStackLayout>
         </Grid>
     </ScrollView>
