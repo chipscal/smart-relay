@@ -66,6 +66,8 @@ namespace Clab.Smart.Relay.App
             base.OnDisappearing();
         }
 
+        protected override bool OnBackButtonPressed() => SlotActions.Dismiss() || base.OnBackButtonPressed();
+
         private void OnSessionChanged(object sender, EventArgs e)
         {
             MainThread.BeginInvokeOnMainThread(BindDevice);
@@ -120,6 +122,7 @@ namespace Clab.Smart.Relay.App
                 {
                     _ = ScanAllPropertiesAsync(device, work);
                     _ = ScanTimedCommandsAsync(device, work);
+                    _ = ScanReactionsAsync(device, work);
                 }
             }
 
@@ -128,6 +131,7 @@ namespace Clab.Smart.Relay.App
 
         private void StopDeviceWork()
         {
+            SlotActions.Dismiss();
             if (_device != null)
             {
                 _device.OnTelemetryUpdate -= _deviceChangedHandler;
@@ -141,6 +145,7 @@ namespace Clab.Smart.Relay.App
             _isConnected = false;
             _isScanning = false;
             ResetTimedCommands();
+            ResetReactions();
             work?.Cancel();
             work?.Dispose();
         }
@@ -164,6 +169,7 @@ namespace Clab.Smart.Relay.App
             _programList.DevicePrograms = new ObservableCollection<DeviceProgramInfo>(
                     _isConnected ? BuildProgramRows(device, properties) : []);
             RenderTimedCommands(device, properties);
+            RenderReactions(properties);
             UpdateRefreshStatus();
             UpdateMaintenance();
         }
@@ -261,8 +267,10 @@ namespace Clab.Smart.Relay.App
                 var endRule = DeviceTags.RULE1 + ruleSlots;
                 var endProgram = DeviceTags.PROG1 + programSlots;
                 var tags = new List<DeviceTags>(knownTags.Where(tag =>
-                        tag is not (DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS or DeviceTags.CUSTOM_LIMITS or DeviceTags.CUSTOM_DELETE) &&
+                        tag is not (DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS or DeviceTags.CUSTOM_LIMITS or
+                                DeviceTags.CUSTOM_DELETE or DeviceTags.REACTION_LIMITS or DeviceTags.REACTION_STATE) &&
                         (tag < DeviceTags.CUSTOM0 || tag > DeviceTags.CUSTOM7) &&
+                        (tag < DeviceTags.REACT0 || tag > DeviceTags.REACT31) &&
                         (tag < endRule || tag > DeviceTags.RULE32) &&
                         (tag < endProgram || tag > DeviceTags.PROG32)));
                 for (int k = 0; k < Math.Max(programSlots, ruleSlots); k++)
@@ -319,6 +327,7 @@ namespace Clab.Smart.Relay.App
             _ruleList = new RuleListView();
             _programList = new ProgramListView();
             BuildTimedCommands();
+            BuildReactions();
 
             _ruleList.OnAddRuleClicked = () => OpenRuleEditorAsync(null);
             _ruleList.OnEditRuleClicked = rule => OpenAutomationActionsAsync($"Rule {rule.Index}", rule.Slot, rule.StoredValue,
@@ -341,6 +350,7 @@ namespace Clab.Smart.Relay.App
                     !_isVisible || device == null || !_appState.CanOpenDevice(device))
                 return;
 
+            var isReaction = slot is >= DeviceTags.REACT0 and <= DeviceTags.REACT31;
             var enabled = device.GetAutomationEnabled(slot);
             if (!enabled.HasValue)
             {
@@ -353,7 +363,7 @@ namespace Clab.Smart.Relay.App
             try
             {
                 var toggle = enabled.Value ? "Pause" : "Resume";
-                var action = await DisplayActionSheetAsync(title, "Cancel", "Delete", "Edit", toggle);
+                var action = await ShowSlotActionsAsync(title, "Edit", toggle, "Delete");
                 if (cancellationToken.IsCancellationRequested)
                     return;
 
@@ -379,6 +389,9 @@ namespace Clab.Smart.Relay.App
                 if (cancellationToken.IsCancellationRequested)
                     return;
 
+                if (isReaction)
+                    await device.QueryPropertyAsync(DeviceTags.REACTION_STATE, cancellationToken);
+
                 if (result?.Applied != true)
                 {
                     var message = result?.Status switch
@@ -387,7 +400,8 @@ namespace Clab.Smart.Relay.App
                         "rejected" => "The relay rejected the change.",
                         _          => "The relay did not confirm the change. Check the current state before retrying."
                     };
-                    await device.RequestAutomationStateAsync(cancellationToken);
+                    if (!isReaction)
+                        await device.RequestAutomationStateAsync(cancellationToken);
                     await device.TryQueryProperty(slot, cancellationToken);
                     if (!cancellationToken.IsCancellationRequested)
                         await DisplayAlertAsync(title, message, "Close");
@@ -411,6 +425,19 @@ namespace Clab.Smart.Relay.App
             finally
             {
                 _isChangingAutomation = false;
+            }
+        }
+
+        private async Task<string> ShowSlotActionsAsync(string title, params string[] actions)
+        {
+            DeviceBody.IsEnabled = false;
+            try
+            {
+                return await SlotActions.ShowAsync(title, actions);
+            }
+            finally
+            {
+                DeviceBody.IsEnabled = true;
             }
         }
 
@@ -526,11 +553,11 @@ namespace Clab.Smart.Relay.App
 
         private void BuildMobile()
         {
-            Content = new ScrollView
+            DeviceBody.Content = new ScrollView
             {
                 Content = new VerticalStackLayout
                 {
-                    Children = { BuildDeviceHeading(), _deviceStatus, _propertyList, _commandSection, _ruleList, _programList }
+                    Children = { BuildDeviceHeading(), _deviceStatus, _propertyList, _commandSection, _reactionSection, _ruleList, _programList }
                 }
             };
         }
@@ -563,11 +590,11 @@ namespace Clab.Smart.Relay.App
             {
                 Content = new VerticalStackLayout
                 {
-                    Children = { _commandSection, _ruleList, _programList },
+                    Children = { _commandSection, _reactionSection, _ruleList, _programList },
                     Margin = 10
                 }
             }, 0, 1);
-            Content = mainGrid;
+            DeviceBody.Content = mainGrid;
         }
     }
 }

@@ -52,6 +52,10 @@ public class HumanInteractions
         {
             return $"R{tag - DeviceTags.RELAY_DELAYS1 + 1}[delay]";
         }
+        else if (tag >= DeviceTags.CUSTOM0 && tag <= DeviceTags.CUSTOM7)
+        {
+            return $"COMMAND{tag - DeviceTags.CUSTOM0 + 1}";
+        }
         else if (tag == DeviceTags.OVERRIDE)
         {
             return "Override";

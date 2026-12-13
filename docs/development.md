@@ -246,11 +246,11 @@ On a board with latch outputs, use unloaded outputs and a logic analyzer. Config
 
 On Windows and Android, open a live relay running firmware with timed command support. Keep the output unloaded, with zero start and stop delays. In **Commands**, add a definition for R1 with a duration of 250 ms and a second definition of 1,500 ms. Edit the second duration, cancel one edit, and reopen the device to check the confirmed definitions. On Windows, resize the window across the layout breakpoint and check that Commands stays above Rules. In the narrow layout, verify that each **+** button stays fully visible and that the Commands, Rules, and Programs number badges and card edges line up.
 
-Execute each definition and check the relay and per-card result. Tap **Execute** repeatedly while its acknowledgment is pending and monitor the command topic for a single invocation. Invoke the other command on the same output while it is active and expect a busy rejection. Interrupt MQTT while waiting for a response, then reconnect. Verify that cached devices offer no command controls until fresh telemetry and capabilities arrive. Repeat with firmware that has no timed command capability and expect the Commands section to be hidden and no slot queries.
+Use **Actions → Execute** on each definition and check the relay and per-card result. While an acknowledgment is pending, verify that the command card disables its **Actions** button and that the command topic receives a single invocation. Invoke the other command on the same output while it is active and expect a busy rejection. Interrupt MQTT while waiting for a response, then reconnect. Verify that cached devices offer no command controls until fresh telemetry and capabilities arrive. Repeat with firmware that has no timed command capability and expect the Commands section to be hidden and no slot queries.
 
 #### Verify timed command deletion
 
-On Windows and Android, configure two timed commands on firmware with `custom_delete` support. Open the first command's editor and cancel **Delete command**. Verify both definitions remain. Repeat and confirm the delete. Check that the card disappears after the relay replies, the other command still works, and the vacant slot is reusable after reboot. Repeat a delete during an active pulse and verify the pulse completes on its original deadline. Open the same definition in two app instances, change it in one, then try deleting it from the stale editor. Expect a conflict and verify the new value remains. On older firmware with timed command support, expect the editor to hide **Delete command**.
+On Windows and Android, configure two timed commands on firmware with `custom_delete` support. Open **Actions → Delete** on the first command and cancel at the confirmation prompt. Verify both definitions remain. Repeat and confirm the delete. Check that the card disappears after the relay replies, the other command still works, and the vacant slot is reusable after reboot. Repeat a delete during an active pulse and verify the pulse completes on its original deadline. Open **Actions** for the same command in two app instances, change it in one, then try deleting it from the stale menu. Expect a conflict and verify the new value remains. On older firmware with timed command support, expect **Actions** to offer only **Execute** and **Edit**.
 
 To check the wire behavior, use the Bash `broker`, `device`, and `custom0` setup from the timed command test. If the stored definition is still `cgD6AAAA`, send:
 
@@ -260,6 +260,20 @@ mosquitto_pub -h "$broker" -t "$device/prop/custom0/delete" -m "$token|cgD6AAAA"
 ```
 
 Monitor `/prop/custom0/lifecycle` for the matching token and `ok`. A later query must report the slot vacant. Save the command again with a different duration and send the old expected definition with a fresh token. Expect `conflict` with the replacement intact. Try an out-of-range slot and expect rejection. Use an isolated bench broker for retained-message testing and clear the retained test frame afterward.
+
+#### Verify the Reaction editor
+
+Build and run the [app](#app) on Windows and Android. Use a source relay with version 2 Reaction support and a configured timed command on an unloaded output. Connect to its broker, open the live device, and choose **Reactions → +**. Select **DIN2**, **Rising**, **This relay**, and the configured command. Save, reopen the card, and check the trigger and command name. Press and hold the input and expect one pulse. Change the transition to **Falling** and verify one pulse on release. Add a level condition on another digital input and verify the same edge only triggers when that condition is met.
+
+Connect a second relay to the same broker and configure a command on it. Change the Reaction to use that relay and command. Expect one pulse on the destination when the selected edge occurs. Power down the destination, reopen the editor, and check that the saved UID and command name remain visible. Editing the trigger with **Keep saved action** should preserve that destination. To exercise stale selection, select a verified command, change or remove it from another app instance, then save the Reaction. Expect the editor to request a refresh and leave the Reaction unchanged.
+
+Check that firmware with no Reaction capability hides the section and receives no `reactN` queries. Version 1 firmware displays the editor with log-only actions. Confirm that existing Rules still edit their usual conditions and outputs.
+
+On firmware with `react_state`, open **Actions → Pause** and check for **Paused** on the Reaction card. Repeat the edge and expect no new pulse. Edit and save the paused Reaction, restart the relay, and verify that **Paused** still appears after fresh telemetry. Select **Actions → Resume**, verify that **Paused** disappears, and generate a new edge to check that the pulse returns. Repeat the pause and resume check through the MQTT bridge when available. On firmware with Reaction definitions and no `react_state`, verify that the card still offers **Edit**.
+
+Open **Actions → Delete** and cancel at the confirmation prompt. Verify the Reaction still appears. Repeat and confirm the deletion. Expect the card to disappear, the slot to be reusable with **+**, and the deleted Reaction to stay absent after a restart. Trigger the former input edge with the slot empty and expect no new pulse.
+
+Open **Actions** on a command, Reaction, rule, and program. Verify that **Delete** shares the same list as the other options. Dismiss each menu with the close button in the upper-right corner and check that the entry is unchanged. On Windows, resize the window around the narrow layout breakpoint while the menu is open. On Android, check that Back dismisses it and leaves the Device page open.
 
 ## Firmware boot smoke test
 

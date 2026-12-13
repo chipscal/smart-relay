@@ -205,6 +205,21 @@ namespace clab::iot_services {
         return current;
     }
 
+    reaction_state_t reaction_get_state() {
+        reaction_state_t state {};
+        xSemaphoreTake(reaction_mutex, portMAX_DELAY);
+        for (size_t k = 0; k < reactions.size(); k++) {
+            if (!reactions[k].configured)
+                continue;
+            const auto bit = uint32_t{1} << k;
+            state.occupied |= bit;
+            if (!reactions[k].enabled)
+                state.paused |= bit;
+        }
+        xSemaphoreGive(reaction_mutex);
+        return state;
+    }
+
     esp_err_t reaction_save(size_t slot, std::string_view encoded) {
         reaction_t candidate {};
         if (slot >= reactions.size() || decode_reaction(encoded, candidate) != ESP_OK)

@@ -37,6 +37,7 @@ namespace clab::plugins {
     static constexpr std::string_view rule_limits_alias = "rule_limits";
     static constexpr std::string_view reaction_prefix = "react";
     static constexpr std::string_view reaction_limits_alias = "react_limits";
+    static constexpr char reaction_state_alias[] = "react_state";
     static constexpr std::string_view program_prefix = "prog";
     static constexpr std::string_view program_limits_alias = "program_limits";
     static constexpr size_t program_max_slots = 32;
@@ -193,9 +194,8 @@ namespace clab::plugins {
         return save_automation(alias, value, !enabled);
     }
 
-    static size_t encode_automation_state(uint8_t *buffer, size_t capacity) {
-        const auto state = clab::iot_services::ctrl_get_automation_state();
-        const uint32_t masks[] = {state.occupied_rules, state.occupied_programs, state.paused_rules, state.paused_programs};
+    template<size_t N>
+    static size_t encode_state_masks(const uint32_t (&masks)[N], uint8_t *buffer, size_t capacity) {
         uint8_t bytes[sizeof(masks)];
         for (size_t k = 0; k < std::size(masks); k++) {
             for (size_t j = 0; j < sizeof(uint32_t); j++)
@@ -207,12 +207,29 @@ namespace clab::plugins {
     }
 
     static void publish_automation_state() {
+        const auto state = clab::iot_services::ctrl_get_automation_state();
+        const uint32_t masks[] = {state.occupied_rules, state.occupied_programs, state.paused_rules, state.paused_programs};
         uint8_t buffer[32];
-        const auto size = encode_automation_state(buffer, sizeof(buffer));
+        const auto size = encode_state_masks(masks, buffer, sizeof(buffer));
         char topic[64];
         snprintf(topic, sizeof(topic), "/dev/%s/automation/state", comm_get_device_uid());
         if (size == 0 || comm_pub_message(topic, buffer, size) != ESP_OK)
             ESP_LOGW(TAG, "Cannot publish automation state");
+    }
+
+    static size_t encode_reaction_state(uint8_t *buffer, size_t capacity) {
+        const auto state = clab::iot_services::reaction_get_state();
+        const uint32_t masks[] = {state.occupied, state.paused};
+        return encode_state_masks(masks, buffer, capacity);
+    }
+
+    static void publish_reaction_state() {
+        uint8_t buffer[16];
+        const auto size = encode_reaction_state(buffer, sizeof(buffer));
+        char topic[64];
+        snprintf(topic, sizeof(topic), "/dev/%s/prop/%s/value", comm_get_device_uid(), reaction_state_alias);
+        if (size == 0 || comm_pub_message(topic, buffer, size) != ESP_OK)
+            ESP_LOGW(TAG, "Cannot publish Reaction state");
     }
 
     static void on_automation_query(const char *topic, const char *payload, size_t payload_size) {
@@ -322,7 +339,9 @@ namespace clab::plugins {
                     response = "ok";
                     const auto utc = network_time_is_synchronized() ? clab::iot_services::rtc_get_utc() : 0;
                     requests = clab::iot_services::ctrl_get_output_requests(utc, override_snapshot());
-                    if (!is_reaction)
+                    if (is_reaction)
+                        publish_reaction_state();
+                    else
                         publish_automation_state();
                 }
             }
@@ -550,6 +569,8 @@ namespace clab::plugins {
         if (prop_is_ok) {
             if (alias_string.starts_with(rule_prefix) || alias_string.starts_with(program_prefix))
                 publish_automation_state();
+            else if (alias_string.starts_with(reaction_prefix))
+                publish_reaction_state();
             // Send notify
             sprintf(topic_buffer, "/dev/%s/prop/%s/value", clab::plugins::comm_get_device_uid(), alias_string.c_str());
             result = comm_pub_message(topic_buffer, (const uint8_t *)payload, payload_size);
@@ -649,6 +670,9 @@ namespace clab::plugins {
                     const uint8_t limits[] = {2, CONFIG_IOT_REACTION_MAX, CONFIG_IOT_REACTION_SIZE};
                     property_found = mbedtls_base64_encode(property_buffer, sizeof(property_buffer),
                             &out_size, limits, sizeof(limits)) == 0;
+                } else if (alias == reaction_state_alias) {
+                    out_size = encode_reaction_state(property_buffer, sizeof(property_buffer));
+                    property_found = out_size != 0;
                 } else if (alias == program_limits_alias) {
                     const uint8_t limits[] = {CONFIG_IOT_PROGRAM_MAX};
                     property_found = mbedtls_base64_encode(property_buffer, sizeof(property_buffer),

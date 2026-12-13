@@ -425,6 +425,40 @@ public enum DeviceTags
     CUSTOM6,
     CUSTOM7,
     CUSTOM_DELETE,
+    REACTION_LIMITS,
+    REACT0,
+    REACT1,
+    REACT2,
+    REACT3,
+    REACT4,
+    REACT5,
+    REACT6,
+    REACT7,
+    REACT8,
+    REACT9,
+    REACT10,
+    REACT11,
+    REACT12,
+    REACT13,
+    REACT14,
+    REACT15,
+    REACT16,
+    REACT17,
+    REACT18,
+    REACT19,
+    REACT20,
+    REACT21,
+    REACT22,
+    REACT23,
+    REACT24,
+    REACT25,
+    REACT26,
+    REACT27,
+    REACT28,
+    REACT29,
+    REACT30,
+    REACT31,
+    REACTION_STATE,
 }
 
 public static class DevicePropertyUtils
@@ -837,6 +871,9 @@ public static class DevicePropertyUtils
             DeviceTags.CUSTOM_LIMITS => "custom_limits",
             DeviceTags.CUSTOM_DELETE => "custom_delete",
             >= DeviceTags.CUSTOM0 and <= DeviceTags.CUSTOM7 => $"custom{tag - DeviceTags.CUSTOM0}",
+            DeviceTags.REACTION_LIMITS => "react_limits",
+            DeviceTags.REACTION_STATE => "react_state",
+            >= DeviceTags.REACT0 and <= DeviceTags.REACT31 => $"react{tag - DeviceTags.REACT0}",
             _ => throw new ArgumentOutOfRangeException(tag.ToString())
         };
     }
@@ -1233,8 +1270,10 @@ public static class DevicePropertyUtils
     {
         return tag switch
         {
-            DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS or DeviceTags.CUSTOM_LIMITS or DeviceTags.CUSTOM_DELETE => true,
+            DeviceTags.RULE_LIMITS or DeviceTags.PROGRAM_LIMITS or DeviceTags.CUSTOM_LIMITS or DeviceTags.CUSTOM_DELETE or
+            DeviceTags.REACTION_LIMITS or DeviceTags.REACTION_STATE => true,
             >= DeviceTags.CUSTOM0 and <= DeviceTags.CUSTOM7 => true,
+            >= DeviceTags.REACT0 and <= DeviceTags.REACT31 => true,
             DeviceTags.RULE1 or
             DeviceTags.RULE2 or
             DeviceTags.RULE3 or
