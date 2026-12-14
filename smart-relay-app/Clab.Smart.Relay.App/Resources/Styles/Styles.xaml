@@ -28,8 +28,14 @@
     <Style x:Key="SelectableDeviceCardSurface" TargetType="Border" BasedOn="{StaticResource DeviceCardSurface}">
         <Setter Property="VisualStateManager.VisualStateGroups">
             <VisualStateGroupList>
-                <VisualStateGroup x:Name="CommonStates">
-                    <VisualState x:Name="Normal" />
+                <VisualStateGroup x:Name="CardSelectionStates">
+                    <VisualState x:Name="Unselected" />
+                    <VisualState x:Name="CardFocused">
+                        <VisualState.Setters>
+                            <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray200}}" />
+                            <Setter Property="StrokeThickness" Value="2" />
+                        </VisualState.Setters>
+                    </VisualState>
                     <VisualState x:Name="Selected">
                         <VisualState.Setters>
                             <Setter Property="Stroke" Value="{AppThemeBinding Light={StaticResource Primary}, Dark={StaticResource PrimaryDark}}" />
@@ -46,12 +52,15 @@
         <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray200}}" />
     </Style>
 
+    <Style x:Key="DeviceValueChip" TargetType="Border">
+        <Setter Property="Padding" Value="8,4" />
+        <Setter Property="StrokeThickness" Value="0" />
+        <Setter Property="BackgroundColor" Value="{AppThemeBinding Light=#EBE6F7, Dark=#443951}" />
+    </Style>
+
     <Style x:Key="DeviceEditorLayout" TargetType="VerticalStackLayout">
         <Setter Property="Grid.Row" Value="1" />
         <Setter Property="Grid.ColumnSpan" Value="3" />
-    </Style>
-
-    <Style x:Key="AdaptiveDeviceEditorLayout" TargetType="VerticalStackLayout" BasedOn="{StaticResource DeviceEditorLayout}">
         <Style.Triggers>
             <DataTrigger TargetType="VerticalStackLayout" Value="True"
                          Binding="{Binding Source={RelativeSource AncestorType={x:Type ContentPage}}, Path=Width, Converter={StaticResource EditorWidthConverter}}">

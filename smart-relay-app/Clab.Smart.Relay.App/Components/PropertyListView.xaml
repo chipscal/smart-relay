@@ -33,8 +33,7 @@
                                     </BindableLayout.ItemsSource>
                                     <BindableLayout.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Padding="8,4" Margin="0,0,4,0" StrokeThickness="0"
-                                                    BackgroundColor="{AppThemeBinding Light=#EBE6F7, Dark=#443951}">
+                                            <Border Style="{StaticResource DeviceValueChip}" Margin="0,0,4,0">
                                                 <Border.StrokeShape>
                                                     <RoundRectangle CornerRadius="10" />
                                                 </Border.StrokeShape>

@@ -6,7 +6,7 @@ namespace Clab.Smart.Relay.App.Common
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
         {
-            return value is double width && width >= 600;
+            return value is double width && ResponsiveCollectionView.FitsThreeColumns(width);
         }
 
         public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)

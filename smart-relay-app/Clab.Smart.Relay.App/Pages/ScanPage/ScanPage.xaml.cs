@@ -61,13 +61,13 @@ namespace Clab.Smart.Relay.App
                 if (_isConnecting || !_timer.IsRunning)
                     return;
 
-                var selectedBroker = BrokerCollectionView.SelectedItem as BrokerInfo;
+                var selectedBroker = BrokerCollectionView.CurrentSelection as BrokerInfo;
                 Items.Clear();
                 foreach (var broker in brokers.OrderBy(broker => broker.Name))
                     Items.Add(broker);
 
                 if (selectedBroker != null)
-                    BrokerCollectionView.SelectedItem = Items.FirstOrDefault(broker =>
+                    BrokerCollectionView.CurrentSelection = Items.FirstOrDefault(broker =>
                             Equals(broker.Host, selectedBroker.Host) && broker.Port == selectedBroker.Port);
             }
             catch (SocketException exception)
@@ -101,7 +101,7 @@ namespace Clab.Smart.Relay.App
 
         private async void OnConnectClicked(object sender, EventArgs e)
         {
-            if (BrokerCollectionView.SelectedItem is BrokerInfo broker)
+            if (BrokerCollectionView.CurrentSelection is BrokerInfo broker)
                 await ConnectAsync(broker, UsernameEntry.Text, PasswordEntry.Text);
         }
 

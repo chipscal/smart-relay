@@ -20,13 +20,10 @@
                SemanticProperties.HeadingLevel="Level2" />
 
         <app:ResponsiveCollectionView x:Name="BrokerCollectionView" Grid.Row="2" Margin="0,8"
-                                      ItemsSource="{Binding Items}" SelectionMode="Single">
+                                      ItemsSource="{Binding Items}" SelectionMode="None">
             <app:ResponsiveCollectionView.ItemTemplate>
                 <DataTemplate>
-                    <Border Style="{StaticResource SelectableDeviceCardSurface}" Margin="5">
-                        <Border.StrokeShape>
-                            <RoundRectangle CornerRadius="16" />
-                        </Border.StrokeShape>
+                    <app:SelectableDeviceCard Collection="{Reference BrokerCollectionView}" ItemName="{Binding Name}">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                             <Image Source="dotnet_bot.png" WidthRequest="50" HeightRequest="50" Aspect="AspectFit"
                                    SemanticProperties.Description="dot net bot in a hovercraft number nine" />
@@ -37,7 +34,7 @@
                                 <Label Grid.Row="1" Grid.Column="1" Text="{Binding Port}" FontSize="18" />
                             </Grid>
                         </Grid>
-                    </Border>
+                    </app:SelectableDeviceCard>
                 </DataTemplate>
             </app:ResponsiveCollectionView.ItemTemplate>
         </app:ResponsiveCollectionView>

@@ -1,3 +1,7 @@
+using Clab.Smart.Relay.App.Common;
+using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Layouts;
+
 namespace Clab.Smart.Relay.App
 {
     public partial class DevicePage
@@ -116,16 +120,30 @@ namespace Clab.Smart.Relay.App
         {
             var definition = ReactionDefinition.Parse(row.Value, limits);
             var details = new VerticalStackLayout { Spacing = 4 };
-            var trigger = new Label { Text = definition?.Conditions.Single(condition => condition.IsEdge).Description ??
-                    "Unsupported Reaction definition" };
+            var edge = definition?.Conditions.Single(condition => condition.IsEdge);
+            var trigger = new Label { Text = edge == null ? "Unsupported Reaction definition" :
+                    HumanInteractions.ConvertTagToHuman(edge.Input) };
             trigger.SetDynamicResource(StyleProperty, "DeviceSlotPrimaryText");
-            details.Children.Add(trigger);
             if (definition != null)
             {
+                trigger.Margin = new Thickness(0, 0, 8, 0);
+                var transition = new Border
+                {
+                    StrokeShape = new RoundRectangle { CornerRadius = 12 },
+                    Content = new Label { Text = edge.Operator == '^' ? "Rising" : "Falling", FontSize = 12,
+                            FontAttributes = FontAttributes.Bold, LineBreakMode = LineBreakMode.NoWrap }
+                };
+                transition.SetDynamicResource(StyleProperty, "DeviceValueChip");
+                details.Children.Add(new FlexLayout
+                {
+                    Wrap = FlexWrap.Wrap, AlignItems = FlexAlignItems.Center, Children = { trigger, transition }
+                });
                 foreach (var condition in definition.Conditions.Where(condition => !condition.IsEdge))
                     details.Children.Add(new Label { Text = condition.Description });
                 details.Children.Add(new Label { Text = definition.Action?.Description ?? "Log only" });
             }
+            else
+                details.Children.Add(trigger);
             if (row.Enabled == false)
                 details.Children.Add(new Label { Text = "Paused", FontAttributes = FontAttributes.Bold });
 

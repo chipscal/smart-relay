@@ -7,7 +7,7 @@
         <Grid ColumnDefinitions="*,2*,*" RowDefinitions="*,Auto,*" Padding="20"
               MinimumHeightRequest="{Binding Source={Reference EditorViewport}, Path=Height}">
             <VerticalStackLayout Spacing="12"
-                                 Style="{OnIdiom Phone={StaticResource DeviceEditorLayout}, Default={StaticResource AdaptiveDeviceEditorLayout}}">
+                                 Style="{StaticResource DeviceEditorLayout}">
                 <app:DeviceHeaderView Title="{Binding DeviceUID}" Model="{Binding ModelName}" />
                 <Label Text="{Binding CommandName}" Style="{StaticResource Headline}"
                        SemanticProperties.HeadingLevel="Level2" />
