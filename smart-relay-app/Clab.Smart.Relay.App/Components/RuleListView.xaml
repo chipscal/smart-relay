@@ -7,12 +7,14 @@
 
     <VerticalStackLayout>
         <app:DeviceSlotSectionHeader Title="Rules" AddDescription="Add rule" AddClicked="AddRuleClicked" />
+        <Label x:Name="EmptyState" Text="No rules found." IsVisible="False"
+               Style="{StaticResource DeviceSectionStatus}" />
         <CollectionView x:Name="DeviceRulesListInstance"
                 ItemsSource="{Binding DeviceRules}"
                 Margin="5">
 
             <CollectionView.ItemsLayout>
-                <LinearItemsLayout Orientation="Vertical" ItemSpacing="2" />
+                <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
             </CollectionView.ItemsLayout>
 
             <CollectionView.ItemTemplate>

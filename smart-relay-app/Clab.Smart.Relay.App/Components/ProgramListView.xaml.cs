@@ -54,6 +54,11 @@ public partial class ProgramListView : ContentView
 
     internal Func<DeviceProgramInfo, Task> OnEditProgramClicked { get; set; }
 
+    internal void UpdateEmptyState(bool isLoading)
+    {
+        EmptyState.IsVisible = !isLoading && DevicePrograms.Count == 0;
+    }
+
 
     private async void AddProgramClicked(object sender, EventArgs e)
     {

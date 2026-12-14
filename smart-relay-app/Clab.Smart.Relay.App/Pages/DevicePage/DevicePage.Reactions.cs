@@ -18,12 +18,14 @@ namespace Clab.Smart.Relay.App
         {
             _reactionHeading = new DeviceSlotSectionHeader { Title = "Reactions", AddDescription = "Add Reaction" };
             _reactionHeading.AddClicked += async (_, _) => await OpenReactionEditorAsync(null);
-            _reactionCards = new VerticalStackLayout { Spacing = 2, Margin = 5 };
-            _reactionStatus = new Label { Margin = new Thickness(15, 0) };
+            _reactionCards = new VerticalStackLayout { Spacing = 8, Margin = 5 };
+            _reactionStatus = new Label { IsVisible = false };
+            _reactionStatus.SetDynamicResource(StyleProperty, "DeviceSectionStatus");
             _reactionSection = new VerticalStackLayout
             {
                 IsVisible = false, Children = { _reactionHeading, _reactionStatus, _reactionCards }
             };
+            _renderedReactions = [];
         }
 
         private void ResetReactions()
@@ -95,7 +97,8 @@ namespace Clab.Smart.Relay.App
             _reactionHeading.CanAdd = !_scanningReactions && _device.GetChannels()?.Inputs.Any(IsReactionInput) == true &&
                     (_checkedReactionSlots.Count > rows.Length || _checkedReactionSlots.Count < limits.SlotCount);
             _reactionStatus.Text = _scanningReactions ? "Loading Reactions…" :
-                    _checkedReactionSlots.Count < limits.SlotCount ? "Some Reaction slots could not be confirmed." : null;
+                    _checkedReactionSlots.Count < limits.SlotCount ? "Some Reaction slots could not be confirmed." :
+                    rows.Length == 0 ? "No reactions found." : null;
             _reactionStatus.IsVisible = _reactionStatus.Text != null;
             if (_renderedReactions.SequenceEqual(rows))
                 return;

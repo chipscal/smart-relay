@@ -7,13 +7,15 @@
 
     <VerticalStackLayout x:Name="Stack">
         <app:DeviceSlotSectionHeader Title="Programs" AddDescription="Add program" AddClicked="AddProgramClicked" />
+        <Label x:Name="EmptyState" Text="No programs found." IsVisible="False"
+               Style="{StaticResource DeviceSectionStatus}" />
         <CollectionView x:Name="ProgramListInstance" 
                 ItemsSource="{Binding DevicePrograms}"
                 Margin="5"
                 HorizontalOptions="Fill">
 
             <CollectionView.ItemsLayout>
-                <LinearItemsLayout Orientation="Vertical" ItemSpacing="2" />
+                <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
             </CollectionView.ItemsLayout>
 
             <CollectionView.ItemTemplate>
