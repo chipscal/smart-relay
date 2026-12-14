@@ -170,7 +170,7 @@ namespace Clab.Smart.Relay.App
             UpdateSelection();
             try
             {
-                await Shell.Current.GoToAsync($"//DevicePage?deviceUID={row.Name}");
+                await Shell.Current.GoToAsync($"{AppShell.DeviceRoute}?deviceUID={Uri.EscapeDataString(row.Name)}");
             }
             finally
             {
@@ -190,7 +190,7 @@ namespace Clab.Smart.Relay.App
             {
                 await _appState.MqttDisconnectAsync();
                 if (Shell.Current.CurrentPage == this)
-                    await Shell.Current.GoToAsync("//ScanPage");
+                    await Shell.Current.GoToAsync(AppShell.ScanRoute);
             }
             finally
             {

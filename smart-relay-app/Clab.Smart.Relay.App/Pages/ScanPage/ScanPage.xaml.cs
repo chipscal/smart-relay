@@ -162,7 +162,7 @@ namespace Clab.Smart.Relay.App
             {
                 var connected = await _appState.MqttConnectAsync(broker, username, password);
                 if (connected && Shell.Current.CurrentPage == this)
-                    await Shell.Current.GoToAsync("//DevicesPage");
+                    await Shell.Current.GoToAsync(AppShell.DevicesRoute);
             }
             finally
             {

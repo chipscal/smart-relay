@@ -17,7 +17,6 @@ namespace Clab.Smart.Relay.App
 
         public WifiSetupPage()
         {
-            Title = "Wi-Fi setup";
             _devices.ItemDisplayBinding = new Binding(nameof(NearbyRelay.DeviceUID));
             _devices.SelectedIndexChanged += (_, _) =>
             {

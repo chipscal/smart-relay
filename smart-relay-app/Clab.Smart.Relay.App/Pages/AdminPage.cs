@@ -25,7 +25,6 @@ namespace Clab.Smart.Relay.App
 
         public AdminPage()
         {
-            Title = "Broker certificates";
             _createCa.Clicked += async (_, _) => await RunAsync(async () =>
             {
                 await BrokerCertificateAuthority.CreateAsync(ReadYears(_caYears));

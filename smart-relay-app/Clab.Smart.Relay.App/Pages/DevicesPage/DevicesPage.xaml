@@ -1,92 +1,46 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:app="clr-namespace:Clab.Smart.Relay.App"
              x:Class="Clab.Smart.Relay.App.DevicesPage">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Padding="{x:Static app:ResponsiveCollectionView.PagePadding}">
+        <Label Text="Devices" Style="{StaticResource Headline}" SemanticProperties.HeadingLevel="Level2" />
+        <Label x:Name="BrokerStatus" Grid.Row="1" />
 
-    <ScrollView>
-        <Grid RowDefinitions="Auto,Auto,5*,Auto" ColumnDefinitions="*,*,*"
-            Padding="30,30">
-
-            <Label Grid.Row="0" Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}" Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}"
-                Text="Devices"
-                Style="{StaticResource Headline}"
-                SemanticProperties.HeadingLevel="Level2" />
-
-            
-            <Label Grid.Row="1" Grid.ColumnSpan="3" x:Name="BrokerStatus" />
-
-            <CollectionView Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3"
-                    ItemsSource="{Binding Items}" 
-                    SelectionMode="Single" 
-                    SelectionChanged="OnDeviceSelectionChanged"
-                    EmptyView="No devices found."
-                    x:Name="DeviceCollectionView"
-                    Margin="10">
-                <CollectionView.ItemsLayout>
-                    <GridItemsLayout Orientation="Vertical" Span="{OnIdiom Phone=1, Tablet=3, Desktop=3}" />
-                </CollectionView.ItemsLayout>
-                <CollectionView.ItemTemplate>
-                    <DataTemplate>
-                        <Grid>
-                            <Border Padding="25" Margin="5" >
-                                <Grid ColumnDefinitions="Auto,*">
-                                    <Grid>
-                                        <!-- <Image
-                                            Source="dotnet_bot.png"
-                                            HeightRequest="50"
-                                            Aspect="AspectFit"
-                                            SemanticProperties.Description="dot net bot in a hovercraft number nine" /> -->
-                                        <Rectangle Fill="{StaticResource Primary}"
-                                            Stroke="{StaticResource Secondary}"
-                                            StrokeThickness="3"
-                                            RadiusX="5"
-                                            RadiusY="5"
-                                            WidthRequest="60"
-                                            HeightRequest="60"
-                                            Margin="10"
-                                            HorizontalOptions="Start" />
-
-                                        <Label
-                                            Text="{Binding ModelInitials}"
-                                            HorizontalOptions="Center" 
-                                            VerticalOptions="Center"
-                                            FontAttributes="Bold"
-                                            Style="{StaticResource Headline}"
-                                            SemanticProperties.HeadingLevel="Level2" />
-
-                                        <Ellipse WidthRequest="15"
-                                            HeightRequest="15"
-                                            Stroke="{Binding StatusColor}"
-                                            StrokeThickness="4"
-                                            Fill="{Binding StatusColor}"
-                                            HorizontalOptions="Start"
-                                            Margin ="5"
-                                            VerticalOptions="End" />
-                                    </Grid>
-                                    <VerticalStackLayout Grid.Column="1" VerticalOptions="Center" Spacing="2">
-                                        <Label Text="{Binding Name}" FontSize="24" />
-                                        <Label Text="{Binding ModelName}" FontSize="18" />
-                                        <Label Text="{Binding Status}" FontSize="14" />
-                                    </VerticalStackLayout>
-                                </Grid>
-                            </Border>
+        <app:ResponsiveCollectionView x:Name="DeviceCollectionView" Grid.Row="2" Margin="0,8"
+                                      ItemsSource="{Binding Items}" SelectionMode="Single"
+                                      SelectionChanged="OnDeviceSelectionChanged" EmptyView="No devices found.">
+            <app:ResponsiveCollectionView.ItemTemplate>
+                <DataTemplate>
+                    <Border Padding="16" Margin="5">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                            <Grid>
+                                <Rectangle Fill="{StaticResource Primary}" Stroke="{StaticResource Secondary}"
+                                           StrokeThickness="3" RadiusX="5" RadiusY="5"
+                                           WidthRequest="60" HeightRequest="60" Margin="10"
+                                           HorizontalOptions="Start" />
+                                <Label Text="{Binding ModelInitials}" HorizontalOptions="Center" VerticalOptions="Center"
+                                       FontAttributes="Bold" Style="{StaticResource Headline}"
+                                       SemanticProperties.HeadingLevel="Level2" />
+                                <Ellipse WidthRequest="15" HeightRequest="15"
+                                         Stroke="{Binding StatusColor}" StrokeThickness="4" Fill="{Binding StatusColor}"
+                                         HorizontalOptions="Start" VerticalOptions="End" Margin="5" />
+                            </Grid>
+                            <VerticalStackLayout Grid.Column="1" VerticalOptions="Center" Spacing="2">
+                                <Label Text="{Binding Name}" FontSize="24" LineBreakMode="CharacterWrap" />
+                                <Label Text="{Binding ModelName}" FontSize="18" />
+                                <Label Text="{Binding Status}" FontSize="14" />
+                            </VerticalStackLayout>
                         </Grid>
-                    </DataTemplate>
-                </CollectionView.ItemTemplate>
-            </CollectionView>
+                    </Border>
+                </DataTemplate>
+            </app:ResponsiveCollectionView.ItemTemplate>
+        </app:ResponsiveCollectionView>
 
-
-            <VerticalStackLayout Grid.Row="3" Spacing="8"
-                                 Grid.Column="{OnIdiom Phone=0, Tablet=1, Desktop=1}"
-                                 Grid.ColumnSpan="{OnIdiom Phone=3, Tablet=1, Desktop=1}">
-                <Button x:Name="ConnectBtn" Text="Connect"
-                        IsEnabled="False"
-                        SemanticProperties.Hint="Connects to selected Device"
-                        Clicked="OnConnectClicked" HorizontalOptions="Fill" />
-                <Button x:Name="ChangeBrokerBtn" Text="Change broker"
-                        Clicked="OnChangeBrokerClicked" HorizontalOptions="Fill" />
-            </VerticalStackLayout>
-
-        </Grid>
-    </ScrollView>
+        <VerticalStackLayout Grid.Row="3" Style="{StaticResource ConnectionFormLayout}">
+            <Button x:Name="ConnectBtn" Text="Connect" IsEnabled="False"
+                    SemanticProperties.Hint="Connects to the selected device" Clicked="OnConnectClicked" />
+            <Button x:Name="ChangeBrokerBtn" Text="Change broker" Clicked="OnChangeBrokerClicked" />
+        </VerticalStackLayout>
+    </Grid>
 </ContentPage>

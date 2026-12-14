@@ -8,6 +8,12 @@
     <common:EditorWidthConverter x:Key="EditorWidthConverter" />
     <x:Double x:Key="DeviceCardActionWidth">80</x:Double>
 
+    <Style x:Key="ConnectionFormLayout" TargetType="VerticalStackLayout">
+        <Setter Property="Spacing" Value="16" />
+        <Setter Property="MaximumWidthRequest" Value="472" />
+        <Setter Property="HorizontalOptions" Value="Fill" />
+    </Style>
+
     <Style x:Key="DeviceSlotPrimaryText" TargetType="Label">
         <Setter Property="FontSize" Value="{OnIdiom Phone=17, Default=20}" />
     </Style>
@@ -482,7 +488,7 @@
         <Setter Property="Shell.BackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource OffBlack}}" />
         <Setter Property="Shell.ForegroundColor" Value="{AppThemeBinding Light={StaticResource Black}, Dark={StaticResource SecondaryDarkText}}" />
         <Setter Property="Shell.TitleColor" Value="{AppThemeBinding Light={StaticResource Black}, Dark={StaticResource SecondaryDarkText}}" />
-        <Setter Property="Shell.DisabledColor" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray950}}" />
+        <Setter Property="Shell.DisabledColor" Value="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray400}}" />
         <Setter Property="Shell.UnselectedColor" Value="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray200}}" />
         <Setter Property="Shell.NavBarHasShadow" Value="False" />
         <Setter Property="Shell.TabBarBackgroundColor" Value="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Black}}" />

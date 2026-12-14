@@ -43,7 +43,7 @@ namespace Clab.Smart.Relay.App
         {
             _appState = appState;
             InitializeComponent();
-            _useWideLayout = DeviceInfo.Current.Idiom != DeviceIdiom.Phone && Width >= 600;
+            _useWideLayout = ResponsiveCollectionView.FitsThreeColumns(Width);
             PrepareAndBuild();
             BindingContext = this;
         }
@@ -308,7 +308,7 @@ namespace Clab.Smart.Relay.App
 
         private void OnPageSizeChanged(object sender, EventArgs e)
         {
-            var useWideLayout = DeviceInfo.Current.Idiom != DeviceIdiom.Phone && Width >= 600;
+            var useWideLayout = ResponsiveCollectionView.FitsThreeColumns(Width);
             if (_deviceHeader == null || _useWideLayout == useWideLayout)
                 return;
 

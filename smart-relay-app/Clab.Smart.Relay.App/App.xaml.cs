@@ -1,14 +1,18 @@
-﻿namespace Clab.Smart.Relay.App;
-
-public partial class App : Application
+namespace Clab.Smart.Relay.App
 {
-	public App()
-	{
-		InitializeComponent();
-	}
+    public partial class App : Application
+    {
+        private readonly AppState _appState;
 
-	protected override Window CreateWindow(IActivationState? activationState)
-	{
-		return new Window(new AppShell());
-	}
+        public App(AppState appState)
+        {
+            _appState = appState;
+            InitializeComponent();
+        }
+
+        protected override Window CreateWindow(IActivationState? activationState)
+        {
+            return new Window(new AppShell(_appState));
+        }
+    }
 }
