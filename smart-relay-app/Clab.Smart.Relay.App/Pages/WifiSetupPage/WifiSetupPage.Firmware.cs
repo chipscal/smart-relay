@@ -23,17 +23,9 @@ namespace Clab.Smart.Relay.App
                 _firmwareStatus.Text = "Cancelling firmware upload…";
             };
 
-            var title = new Label { Text = "Firmware update", FontAttributes = FontAttributes.Bold };
-            SemanticProperties.SetHeadingLevel(title, SemanticHeadingLevel.Level2);
             SemanticProperties.SetDescription(_firmwareProgress, "Firmware upload progress");
-            return new VerticalStackLayout
-            {
-                Spacing = 8,
-                Children =
-                {
-                    title, _selectFirmware, _firmwareFile, _updateFirmware, _cancelFirmware, _firmwareProgress, _firmwareStatus
-                }
-            };
+            return new SettingsCard("Firmware update", _selectFirmware, _firmwareFile, _updateFirmware,
+                    _cancelFirmware, _firmwareProgress, _firmwareStatus);
         }
 
         private void UpdateFirmwareControls(bool isIdle, bool hasRelay)
