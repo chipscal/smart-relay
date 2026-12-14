@@ -4,6 +4,7 @@
              x:Class="Clab.Smart.Relay.App.DevicePage"
              xmlns:app="clr-namespace:Clab.Smart.Relay.App"
              xmlns:mi="http://www.aathifmahir.com/dotnet/2022/maui/icons"
+             Shell.FlyoutBehavior="Disabled"
              SizeChanged="OnPageSizeChanged">
 
     <ContentPage.Resources>

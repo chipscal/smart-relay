@@ -19,13 +19,13 @@ namespace Clab.Smart.Relay.App
         private readonly Entry  _device        = new() { Placeholder = "Device UID", IsTextPredictionEnabled = false };
         private readonly Entry  _deviceYears   = CreateYearsEntry("1", "Device certificate validity in years");
         private readonly Button _relay         = new() { Text = "Export device certificate and key" };
-        private readonly Label  _status        = new() { LineBreakMode = LineBreakMode.WordWrap };
+        private readonly Label  _brokerStatus  = new() { LineBreakMode = LineBreakMode.WordWrap, IsVisible = false };
+        private readonly Label  _relayStatus   = new() { LineBreakMode = LineBreakMode.WordWrap, IsVisible = false };
         private bool _hasCa;
         private bool _busy;
 
         public AdminPage()
         {
-            Title = "Broker certificates";
             _createCa.Clicked += async (_, _) => await RunAsync(async () =>
             {
                 await BrokerCertificateAuthority.CreateAsync(ReadYears(_caYears));
@@ -35,9 +35,11 @@ namespace Clab.Smart.Relay.App
             _replaceCa.Clicked += async (_, _) => await RunAsync(ReplaceCaAsync, _caMessage);
             _importCa.Clicked += async (_, _) => await RunAsync(ImportCaAsync, _caMessage);
             _broker.Clicked += async (_, _) => await RunAsync(async () =>
-                    await ExportAsync(await BrokerCertificateAuthority.IssueBrokerAsync(_host.Text, ReadYears(_brokerYears))));
+                    await ExportAsync(await BrokerCertificateAuthority.IssueBrokerAsync(_host.Text, ReadYears(_brokerYears)),
+                            _brokerStatus), _brokerStatus);
             _relay.Clicked += async (_, _) => await RunAsync(async () =>
-                    await ExportAsync(await BrokerCertificateAuthority.IssueDeviceAsync(_device.Text, ReadYears(_deviceYears))));
+                    await ExportAsync(await BrokerCertificateAuthority.IssueDeviceAsync(_device.Text, ReadYears(_deviceYears)),
+                            _relayStatus), _relayStatus);
 
             Content = new ScrollView
             {
@@ -49,22 +51,10 @@ namespace Clab.Smart.Relay.App
                     HorizontalOptions = LayoutOptions.Fill,
                     Children =
                     {
-                        new Label { Text = "Certificate authority", FontAttributes = FontAttributes.Bold },
-                        _caStatus,
-                        CreateValidityRow(_caYears),
-                        _createCa,
-                        _replaceCa,
-                        _importCa,
-                        _caMessage,
-                        new Label { Text = "Remote broker", FontAttributes = FontAttributes.Bold },
-                        _host,
-                        CreateValidityRow(_brokerYears),
-                        _broker,
-                        new Label { Text = "Relay device", FontAttributes = FontAttributes.Bold },
-                        _device,
-                        CreateValidityRow(_deviceYears),
-                        _relay,
-                        _status
+                        new SettingsCard("Certificate authority", _caStatus, CreateValidityRow(_caYears),
+                                _createCa, _replaceCa, _importCa, _caMessage),
+                        new SettingsCard("Remote broker", _host, CreateValidityRow(_brokerYears), _broker, _brokerStatus),
+                        new SettingsCard("Relay device", _device, CreateValidityRow(_deviceYears), _relay, _relayStatus)
                     }
                 }
             };
@@ -121,7 +111,7 @@ namespace Clab.Smart.Relay.App
             SetMessage(_caMessage, $"Public CA imported for manual TLS connections. SHA-256 fingerprint: {fingerprint}");
         }
 
-        private async Task RunAsync(Func<Task> action, Label status = null)
+        private async Task RunAsync(Func<Task> action, Label status)
         {
             if (_busy)
                 return;
@@ -135,7 +125,7 @@ namespace Clab.Smart.Relay.App
             catch (Exception exception)
             {
                 Debug.WriteLine($"Certificate administration failed with {exception.GetType().Name}.");
-                SetMessage(status ?? _status, exception is ArgumentException or InvalidOperationException
+                SetMessage(status, exception is ArgumentException or InvalidOperationException
                         ? exception.Message : "Could not complete the certificate operation.");
             }
             finally
@@ -151,10 +141,10 @@ namespace Clab.Smart.Relay.App
             label.IsVisible = true;
         }
 
-        private async Task ExportAsync(CertificateBundle bundle)
+        private async Task ExportAsync(CertificateBundle bundle, Label status)
         {
             var expiration = $"Certificate expires {bundle.ExpiresUtc:yyyy-MM-dd HH:mm} UTC.";
-            _status.Text = bundle.LimitedByCa ? $"Validity limited by the CA. {expiration}" : expiration;
+            SetMessage(status, bundle.LimitedByCa ? $"Validity limited by the CA. {expiration}" : expiration);
             try
             {
 #if WINDOWS
@@ -169,7 +159,7 @@ namespace Clab.Smart.Relay.App
                 if (file != null)
                 {
                     await Windows.Storage.FileIO.WriteBytesAsync(file, bundle.Content);
-                    _status.Text = $"Certificate bundle saved. {_status.Text}";
+                    status.Text = $"Certificate bundle saved. {status.Text}";
                 }
 #else
                 var directory = Path.Combine(FileSystem.CacheDirectory, "sharing-root");

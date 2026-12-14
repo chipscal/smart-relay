@@ -105,8 +105,8 @@ namespace Clab.Smart.Relay.App
                 if (currentDevices.Contains(Items[k].Device))
                     continue;
 
-                if (ReferenceEquals(DeviceCollectionView.SelectedItem, Items[k]))
-                    DeviceCollectionView.SelectedItem = null;
+                if (ReferenceEquals(DeviceCollectionView.CurrentSelection, Items[k]))
+                    DeviceCollectionView.CurrentSelection = null;
 
                 Items.RemoveAt(k);
             }
@@ -140,7 +140,7 @@ namespace Clab.Smart.Relay.App
             UpdateSelection();
         }
 
-        private void OnDeviceSelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void OnDeviceSelectionChanged(object sender, EventArgs e)
         {
             if (_isVisible)
                 UpdateSelection();
@@ -154,7 +154,7 @@ namespace Clab.Smart.Relay.App
 
         private void UpdateSelection()
         {
-            var row = DeviceCollectionView.SelectedItem as DeviceInfo;
+            var row = DeviceCollectionView.CurrentSelection as DeviceInfo;
             ConnectBtn.IsEnabled = CanOpenSelection(row);
             ConnectBtn.Text = row != null && !_appState.CanOpenDevice(row.Device) ? "View last known state" : "Connect";
             ChangeBrokerBtn.IsEnabled = !_isOpening && !_isDisconnecting;
@@ -162,7 +162,7 @@ namespace Clab.Smart.Relay.App
 
         private async void OnConnectClicked(object sender, EventArgs e)
         {
-            var row = DeviceCollectionView.SelectedItem as DeviceInfo;
+            var row = DeviceCollectionView.CurrentSelection as DeviceInfo;
             if (!CanOpenSelection(row))
                 return;
 
@@ -170,7 +170,7 @@ namespace Clab.Smart.Relay.App
             UpdateSelection();
             try
             {
-                await Shell.Current.GoToAsync($"//DevicePage?deviceUID={row.Name}");
+                await Shell.Current.GoToAsync($"{AppShell.DeviceRoute}?deviceUID={Uri.EscapeDataString(row.Name)}");
             }
             finally
             {
@@ -190,7 +190,7 @@ namespace Clab.Smart.Relay.App
             {
                 await _appState.MqttDisconnectAsync();
                 if (Shell.Current.CurrentPage == this)
-                    await Shell.Current.GoToAsync("//ScanPage");
+                    await Shell.Current.GoToAsync(AppShell.ScanRoute);
             }
             finally
             {

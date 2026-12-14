@@ -1,3 +1,7 @@
+using Clab.Smart.Relay.App.Common;
+using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Layouts;
+
 namespace Clab.Smart.Relay.App
 {
     public partial class DevicePage
@@ -18,12 +22,14 @@ namespace Clab.Smart.Relay.App
         {
             _reactionHeading = new DeviceSlotSectionHeader { Title = "Reactions", AddDescription = "Add Reaction" };
             _reactionHeading.AddClicked += async (_, _) => await OpenReactionEditorAsync(null);
-            _reactionCards = new VerticalStackLayout { Spacing = 2, Margin = 5 };
-            _reactionStatus = new Label { Margin = new Thickness(15, 0) };
+            _reactionCards = new VerticalStackLayout { Spacing = 8, Margin = 5 };
+            _reactionStatus = new Label { IsVisible = false };
+            _reactionStatus.SetDynamicResource(StyleProperty, "DeviceSectionStatus");
             _reactionSection = new VerticalStackLayout
             {
                 IsVisible = false, Children = { _reactionHeading, _reactionStatus, _reactionCards }
             };
+            _renderedReactions = [];
         }
 
         private void ResetReactions()
@@ -95,7 +101,8 @@ namespace Clab.Smart.Relay.App
             _reactionHeading.CanAdd = !_scanningReactions && _device.GetChannels()?.Inputs.Any(IsReactionInput) == true &&
                     (_checkedReactionSlots.Count > rows.Length || _checkedReactionSlots.Count < limits.SlotCount);
             _reactionStatus.Text = _scanningReactions ? "Loading Reactions…" :
-                    _checkedReactionSlots.Count < limits.SlotCount ? "Some Reaction slots could not be confirmed." : null;
+                    _checkedReactionSlots.Count < limits.SlotCount ? "Some Reaction slots could not be confirmed." :
+                    rows.Length == 0 ? "No reactions found." : null;
             _reactionStatus.IsVisible = _reactionStatus.Text != null;
             if (_renderedReactions.SequenceEqual(rows))
                 return;
@@ -113,16 +120,30 @@ namespace Clab.Smart.Relay.App
         {
             var definition = ReactionDefinition.Parse(row.Value, limits);
             var details = new VerticalStackLayout { Spacing = 4 };
-            var trigger = new Label { Text = definition?.Conditions.Single(condition => condition.IsEdge).Description ??
-                    "Unsupported Reaction definition" };
+            var edge = definition?.Conditions.Single(condition => condition.IsEdge);
+            var trigger = new Label { Text = edge == null ? "Unsupported Reaction definition" :
+                    HumanInteractions.ConvertTagToHuman(edge.Input) };
             trigger.SetDynamicResource(StyleProperty, "DeviceSlotPrimaryText");
-            details.Children.Add(trigger);
             if (definition != null)
             {
+                trigger.Margin = new Thickness(0, 0, 8, 0);
+                var transition = new Border
+                {
+                    StrokeShape = new RoundRectangle { CornerRadius = 12 },
+                    Content = new Label { Text = edge.Operator == '^' ? "Rising" : "Falling", FontSize = 12,
+                            FontAttributes = FontAttributes.Bold, LineBreakMode = LineBreakMode.NoWrap }
+                };
+                transition.SetDynamicResource(StyleProperty, "DeviceValueChip");
+                details.Children.Add(new FlexLayout
+                {
+                    Wrap = FlexWrap.Wrap, AlignItems = FlexAlignItems.Center, Children = { trigger, transition }
+                });
                 foreach (var condition in definition.Conditions.Where(condition => !condition.IsEdge))
                     details.Children.Add(new Label { Text = condition.Description });
                 details.Children.Add(new Label { Text = definition.Action?.Description ?? "Log only" });
             }
+            else
+                details.Children.Add(trigger);
             if (row.Enabled == false)
                 details.Children.Add(new Label { Text = "Paused", FontAttributes = FontAttributes.Bold });
 

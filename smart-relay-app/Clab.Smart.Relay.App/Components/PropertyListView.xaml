@@ -1,108 +1,56 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:common="clr-namespace:Clab.Smart.Relay.App.Common"
              x:Class="Clab.Smart.Relay.App.PropertyListView"
-             xmlns:common="clr-namespace:Clab.Smart.Relay.App.Common">
-
+             x:Name="PropertiesView">
     <ContentView.Resources>
-        <ResourceDictionary>
-            <common:DeviceTagToHumanStringConverter x:Key="DeviceTagToHumanStringConverter" />
-            <common:DevicePropertyToHumanConverter x:Key="DevicePropertyToHumanConverter" />
-        </ResourceDictionary>
+        <common:DeviceTagToHumanStringConverter x:Key="DeviceTagToHumanStringConverter" />
+        <common:DevicePropertyToHumanConverter x:Key="DevicePropertyToHumanConverter" />
     </ContentView.Resources>
 
-
-    <VerticalStackLayout >
-        <Label Text="Properties"
-                    FontSize="20"
-                    HorizontalOptions="Start"
-                    VerticalOptions="Center"
-                    Margin="15,0"/>
-        <CollectionView 
-                x:Name ="DevicePropertiesListInstance"
-                ItemsSource="{Binding DeviceProperties}"
-                Margin="5">
-
-            <CollectionView.ItemsLayout>
-                <LinearItemsLayout Orientation="Vertical" />
-            </CollectionView.ItemsLayout>
-
-            <CollectionView.ItemTemplate>
-                <DataTemplate>
-                    <Border Padding="10"
-                            Margin="5">
-                        <Grid ColumnDefinitions="0.3*,0.7*,Auto">
-                            <Label Grid.Column="0"
-                                    Text="{Binding DeviceProperty.Tag, Converter={StaticResource DeviceTagToHumanStringConverter}}"
-                                    FontSize="{OnIdiom Phone=17, Tablet=20, Desktop=20}"
-                                    HorizontalOptions="Start"
-                                    VerticalOptions="Center"/>
-
-                            <!-- <Label Grid.Column="1"
-                                    FontSize="{OnIdiom Phone=16, Tablet=18, Desktop=18}"
-                                    HorizontalOptions="End"
-                                    VerticalOptions="Center"
-                                    FontAutoScalingEnabled="True">
-                                <Label.Text>
-                                    <MultiBinding Converter="{StaticResource DevicePropertyToHumanConverter}">
-                                        <Binding Source="{RelativeSource AncestorType={x:Type CollectionView}}" Path="SelectedItem.Target" />
-                                        <Binding Path="Target" />
-                                    </MultiBinding> 
-                                </Label.Text>
-                            </Label> -->
-
-                            <ScrollView  Grid.Column="1"
-                                Orientation="Horizontal" 
-                                HorizontalScrollBarVisibility="Default" 
-                                Margin="10">
-
-                                <FlexLayout
-                                    Wrap="NoWrap"
-                                    Direction="Row"
-                                    HeightRequest="50"
-                                    JustifyContent="End">
-
+    <Border Style="{StaticResource DeviceCardSurface}" Margin="5">
+        <Border.StrokeShape>
+            <RoundRectangle CornerRadius="16" />
+        </Border.StrokeShape>
+        <VerticalStackLayout Spacing="8">
+            <Label Text="Properties" FontSize="20" FontAttributes="Bold"
+                   SemanticProperties.HeadingLevel="Level2" />
+            <VerticalStackLayout Spacing="6" BindableLayout.ItemsSource="{Binding DeviceProperties}">
+                <BindableLayout.ItemTemplate>
+                    <DataTemplate>
+                        <Grid ColumnDefinitions="0.4*,0.6*,Auto" ColumnSpacing="8" MinimumHeightRequest="44">
+                            <Label Text="{Binding DeviceProperty.Tag, Converter={StaticResource DeviceTagToHumanStringConverter}}"
+                                   FontSize="{OnIdiom Phone=17, Default=20}" VerticalOptions="Center" />
+                            <ScrollView Grid.Column="1" Orientation="Horizontal" HorizontalScrollBarVisibility="Default">
+                                <FlexLayout Direction="Row" Wrap="NoWrap" AlignItems="Center" JustifyContent="End"
+                                            MinimumHeightRequest="44">
                                     <BindableLayout.ItemsSource>
                                         <MultiBinding Converter="{StaticResource DevicePropertyToHumanConverter}">
                                             <Binding Path="DeviceProperty.Tag" />
                                             <Binding Path="DeviceProperty.Value" />
-                                        </MultiBinding> 
+                                        </MultiBinding>
                                     </BindableLayout.ItemsSource>
-
                                     <BindableLayout.ItemTemplate>
                                         <DataTemplate>
-                                            <Frame
-                                                Padding="10,4"
-                                                Margin="4"
-                                                CornerRadius="12"
-                                                BackgroundColor="#EEEEEE"
-                                                HasShadow="False">
-                                                <Label
-                                                    Text="{Binding}"
-                                                    FontSize="16"
-                                                    TextColor="Black" />
-                                            </Frame>
+                                            <Border Style="{StaticResource DeviceValueChip}" Margin="0,0,4,0">
+                                                <Border.StrokeShape>
+                                                    <RoundRectangle CornerRadius="10" />
+                                                </Border.StrokeShape>
+                                                <Label Text="{Binding}" FontSize="16" LineBreakMode="NoWrap" />
+                                            </Border>
                                         </DataTemplate>
                                     </BindableLayout.ItemTemplate>
-
                                 </FlexLayout>
                             </ScrollView>
-
-
-                            
-
-                            <Button Grid.Column="2"
-                                    Text="Edit"
-                                    IsVisible="{Binding CanEdit}"
-                                    HorizontalOptions="End" VerticalOptions="Center"
+                            <Button Grid.Column="2" Text="Edit" IsVisible="{Binding CanEdit}" VerticalOptions="Center"
                                     WidthRequest="{StaticResource DeviceCardActionWidth}"
-                                    Command="{Binding Path=BindingContext.EditPropertyCommand, Source={Reference DevicePropertiesListInstance}}"
-                                    CommandParameter="{Binding .}"/>
+                                    Command="{Binding EditPropertyCommand, Source={Reference PropertiesView}}"
+                                    CommandParameter="{Binding .}" />
                         </Grid>
-                    </Border>
-                </DataTemplate>
-            </CollectionView.ItemTemplate>
-        </CollectionView>
-    </VerticalStackLayout>
-
+                    </DataTemplate>
+                </BindableLayout.ItemTemplate>
+            </VerticalStackLayout>
+        </VerticalStackLayout>
+    </Border>
 </ContentView>

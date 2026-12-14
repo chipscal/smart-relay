@@ -43,7 +43,7 @@ namespace Clab.Smart.Relay.App
         {
             _appState = appState;
             InitializeComponent();
-            _useWideLayout = DeviceInfo.Current.Idiom != DeviceIdiom.Phone && Width >= 600;
+            _useWideLayout = ResponsiveCollectionView.FitsThreeColumns(Width);
             PrepareAndBuild();
             BindingContext = this;
         }
@@ -160,6 +160,7 @@ namespace Clab.Smart.Relay.App
                     snapshot?.RelayOutputCount ?? 0, snapshot?.LatchOutputCount ?? 0);
 
             _deviceStatus.DeviceStatus = BuildPropertyRows(device?.DeviceUID, snapshot?.Telemetry ?? []);
+            _deviceStatus.IsVisible = _deviceStatus.DeviceStatus.Count != 0;
             _propertyList.IsVisible = _ruleList.IsVisible = _programList.IsVisible = _isConnected;
             var properties = snapshot?.Properties ?? [];
             _propertyList.DeviceProperties = BuildPropertyRows(device?.DeviceUID,
@@ -248,6 +249,8 @@ namespace Clab.Smart.Relay.App
                 _                  => string.Empty
             };
             _refreshStatus.IsVisible = _refreshStatus.Text.Length > 0;
+            _ruleList.UpdateEmptyState(_isScanning);
+            _programList.UpdateEmptyState(_isScanning);
         }
 
         private async Task ScanAllPropertiesAsync(Device device, CancellationTokenSource work)
@@ -308,7 +311,7 @@ namespace Clab.Smart.Relay.App
 
         private void OnPageSizeChanged(object sender, EventArgs e)
         {
-            var useWideLayout = DeviceInfo.Current.Idiom != DeviceIdiom.Phone && Width >= 600;
+            var useWideLayout = ResponsiveCollectionView.FitsThreeColumns(Width);
             if (_deviceHeader == null || _useWideLayout == useWideLayout)
                 return;
 
@@ -557,6 +560,8 @@ namespace Clab.Smart.Relay.App
             {
                 Content = new VerticalStackLayout
                 {
+                    Padding = new Thickness(10, 0, 10, 12),
+                    Spacing = 10,
                     Children = { BuildDeviceHeading(), _deviceStatus, _propertyList, _commandSection, _reactionSection, _ruleList, _programList }
                 }
             };
@@ -577,12 +582,12 @@ namespace Clab.Smart.Relay.App
                 ColumnSpacing = 10
             };
 
-            _propertyList.Margin = 5;
             mainGrid.AddWithSpan(new ScrollView
             {
                 Content = new VerticalStackLayout
                 {
                     Children = { BuildDeviceHeading(), _deviceStatus, _propertyList },
+                    Spacing = 10,
                     Margin = 10
                 }
             }, 0, 0);
@@ -591,6 +596,7 @@ namespace Clab.Smart.Relay.App
                 Content = new VerticalStackLayout
                 {
                     Children = { _commandSection, _reactionSection, _ruleList, _programList },
+                    Spacing = 10,
                     Margin = 10
                 }
             }, 0, 1);

@@ -1,39 +1,48 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<Shell
-    x:Class="Clab.Smart.Relay.App.AppShell"
-    xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
-    xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
-    xmlns:local="clr-namespace:Clab.Smart.Relay.App"
-    Title="Clab.Smart.Relay.App">
+<Shell xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+       xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+       xmlns:local="clr-namespace:Clab.Smart.Relay.App"
+       x:Class="Clab.Smart.Relay.App.AppShell"
+       Title="Smart Relay">
 
-    <ShellContent Shell.NavBarIsVisible="True"
-        Title="Home"
-        ContentTemplate="{DataTemplate local:MainPage}"
-        Route="MainPage" />
+    <FlyoutItem Title="Home" Route="Home">
+        <FlyoutItem.Icon>
+            <FontImageSource FontFamily="MaterialIcons" Glyph="&#xE88A;" Size="24"
+                             Color="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray200}}" />
+        </FlyoutItem.Icon>
+        <ShellContent ContentTemplate="{DataTemplate local:MainPage}" Route="MainPage" />
+    </FlyoutItem>
 
-    <ShellContent Shell.NavBarIsVisible="True"
-        Title="Scan"
-        ContentTemplate="{DataTemplate local:ScanPage}"
-        Route="ScanPage" />
+    <FlyoutItem Title="Scan" Route="Scan">
+        <FlyoutItem.Icon>
+            <FontImageSource FontFamily="MaterialIcons" Glyph="&#xE8B6;" Size="24"
+                             Color="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray200}}" />
+        </FlyoutItem.Icon>
+        <ShellContent ContentTemplate="{DataTemplate local:ScanPage}" Route="ScanPage" />
+    </FlyoutItem>
 
-    <ShellContent Shell.NavBarIsVisible="True"
-        Title="Devices" 
-        ContentTemplate="{DataTemplate local:DevicesPage}"
-        Route="DevicesPage" />
+    <FlyoutItem x:Name="DevicesMenuItem" IsEnabled="False" Title="Devices (no broker)" Route="Devices">
+        <FlyoutItem.Icon>
+            <FontImageSource FontFamily="MaterialIcons" Glyph="&#xE1B1;" Size="24"
+                             Color="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray200}}" />
+        </FlyoutItem.Icon>
+        <ShellContent ContentTemplate="{DataTemplate local:DevicesPage}" Route="DevicesPage" />
+    </FlyoutItem>
 
-    <ShellContent Shell.NavBarIsVisible="True"
-        Title="Device" 
-        ContentTemplate="{DataTemplate local:DevicePage}"
-        Route="DevicePage" />
+    <FlyoutItem Title="Wi-Fi setup" Route="WifiSetup">
+        <FlyoutItem.Icon>
+            <FontImageSource FontFamily="MaterialIcons" Glyph="&#xE63E;" Size="24"
+                             Color="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray200}}" />
+        </FlyoutItem.Icon>
+        <ShellContent ContentTemplate="{DataTemplate local:WifiSetupPage}" Route="WifiSetupPage" />
+    </FlyoutItem>
 
-    <ShellContent Shell.NavBarIsVisible="True"
-        Title="Wi-Fi setup"
-        ContentTemplate="{DataTemplate local:WifiSetupPage}"
-        Route="WifiSetupPage" />
-
-    <ShellContent Shell.NavBarIsVisible="True"
-        Title="Admin"
-        ContentTemplate="{DataTemplate local:AdminPage}"
-        Route="AdminPage" />
+    <FlyoutItem Title="Admin" Route="Admin">
+        <FlyoutItem.Icon>
+            <FontImageSource FontFamily="MaterialIcons" Glyph="&#xEF3D;" Size="24"
+                             Color="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray200}}" />
+        </FlyoutItem.Icon>
+        <ShellContent ContentTemplate="{DataTemplate local:AdminPage}" Route="AdminPage" />
+    </FlyoutItem>
 
 </Shell>

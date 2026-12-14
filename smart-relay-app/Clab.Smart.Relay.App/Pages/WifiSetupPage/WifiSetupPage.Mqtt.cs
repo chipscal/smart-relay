@@ -12,6 +12,7 @@ namespace Clab.Smart.Relay.App
         private readonly Entry  _brokerPassword = new() { Placeholder = "MQTT password", IsPassword = true };
         private readonly Label  _brokerState    = new() { LineBreakMode = LineBreakMode.WordWrap };
         private readonly Label  _brokerMessage  = new() { LineBreakMode = LineBreakMode.WordWrap };
+        private readonly Label  _remoteMessage  = new() { LineBreakMode = LineBreakMode.WordWrap };
         private readonly Button _readBroker     = new() { Text = "Read MQTT settings" };
         private readonly Button _saveRole       = new() { Text = "Save local role" };
         private readonly Button _pickBrokerFile = new() { Text = "Select public CA certificate" };
@@ -44,7 +45,7 @@ namespace Clab.Smart.Relay.App
                     cancellationToken.ThrowIfCancellationRequested();
                     if (selection != null)
                         _brokerFile = selection;
-                }, _brokerMessage);
+                }, _remoteMessage);
             };
             _saveRemote.Clicked += async (_, _) => await ChangeBrokerSetupAsync(
                     _brokerAuth.SelectedIndex == 1 ? BrokerSetupOperation.REMOTE_CERTIFICATE : BrokerSetupOperation.REMOTE_LOGIN);
@@ -53,14 +54,12 @@ namespace Clab.Smart.Relay.App
 
             _brokerSettings = new VerticalStackLayout
             {
-                Spacing = 12,
+                Spacing = 16,
                 Children =
                 {
-                    new Label { Text = "MQTT setup", FontAttributes = FontAttributes.Bold },
-                    _readBroker, _brokerState, _brokerRole, _saveRole,
-                    new Label { Text = "Remote TLS profile", FontAttributes = FontAttributes.Bold },
-                    _brokerAuth, _brokerHost, _brokerPort, _brokerUser, _brokerPassword, _pickBrokerFile,
-                    _saveRemote, _disableRemote, _restartRelay, _brokerMessage
+                    new SettingsCard("MQTT setup", _readBroker, _brokerState, _brokerRole, _saveRole, _restartRelay, _brokerMessage),
+                    new SettingsCard("Remote TLS profile", _brokerAuth, _brokerHost, _brokerPort, _brokerUser,
+                            _brokerPassword, _pickBrokerFile, _saveRemote, _disableRemote, _remoteMessage)
                 }
             };
             return _brokerSettings;
@@ -71,6 +70,8 @@ namespace Clab.Smart.Relay.App
             if (_devices.SelectedItem is not NearbyRelay relay)
                 return;
 
+            var status = operation is BrokerSetupOperation.REMOTE_LOGIN or BrokerSetupOperation.REMOTE_CERTIFICATE or
+                    BrokerSetupOperation.DISABLE_REMOTE ? _remoteMessage : _brokerMessage;
             await RunAsync("Connecting via Bluetooth…", TimeSpan.FromMinutes(3), async cancellationToken =>
             {
                 if (operation == BrokerSetupOperation.DISABLE_REMOTE &&
@@ -78,7 +79,7 @@ namespace Clab.Smart.Relay.App
                                 "This clears the saved remote endpoint and credentials on the relay. The local role stays the same.",
                                 "Disable", "Cancel"))
                 {
-                    _brokerMessage.Text = "MQTT setup cancelled.";
+                    status.Text = "MQTT setup cancelled.";
                     return;
                 }
                 if (operation == BrokerSetupOperation.RESTART_RELAY &&
@@ -86,7 +87,7 @@ namespace Clab.Smart.Relay.App
                                 "The relay will disconnect briefly and apply its saved local role on startup.",
                                 "Restart", "Cancel"))
                 {
-                    _brokerMessage.Text = "Restart cancelled.";
+                    status.Text = "Restart cancelled.";
                     return;
                 }
 
@@ -103,14 +104,15 @@ namespace Clab.Smart.Relay.App
                     frame = BrokerSetupFrame.EncodeCommand(operation.Value);
                 }
 
-                var result = await _provisioning.ConfigureBrokerAsync(relay, RequestPinAsync, frame,
-                        () => _brokerMessage.Text = operation == BrokerSetupOperation.RESTART_RELAY
+                var result = await _provisioning.ConfigureBrokerAsync(relay,
+                        (configured, pin) => RequestPinAsync(configured, pin, status), frame,
+                        () => status.Text = operation == BrokerSetupOperation.RESTART_RELAY
                                 ? "Waiting for the relay to confirm the restart…"
                                 : "Sending MQTT settings and waiting for the relay to confirm…",
                         cancellationToken);
                 if (result == null)
                 {
-                    _brokerMessage.Text = "MQTT setup cancelled.";
+                    status.Text = "MQTT setup cancelled.";
                     return;
                 }
                 if (result.Result == BrokerSetupResult.RESTARTING)
@@ -133,7 +135,7 @@ namespace Clab.Smart.Relay.App
                 if (result.BootBroker != result.SavedBroker)
                     _brokerState.Text += "\nUse Restart relay to apply the saved role.";
 
-                _brokerMessage.Text = operation == null ? "MQTT settings read." : result.Result switch
+                status.Text = operation == null ? "MQTT settings read." : result.Result switch
                 {
                     BrokerSetupResult.SAVED          => "MQTT settings saved.",
                     BrokerSetupResult.INVALID        => "The relay rejected the profile. Check the CA, credentials, and certificate key pair.",
@@ -144,7 +146,7 @@ namespace Clab.Smart.Relay.App
                 if (result.Result == BrokerSetupResult.SAVED && operation is (BrokerSetupOperation.REMOTE_LOGIN or
                         BrokerSetupOperation.REMOTE_CERTIFICATE))
                     ClearBrokerCredentials();
-            }, _brokerMessage);
+            }, status);
         }
 
         private void ClearBrokerCredentials()
@@ -162,6 +164,7 @@ namespace Clab.Smart.Relay.App
             _brokerRole.SelectedIndex = -1;
             _brokerState.Text = string.Empty;
             _brokerMessage.Text = string.Empty;
+            _remoteMessage.Text = string.Empty;
         }
 
         private void UpdateBrokerControls(bool isIdle, bool hasRelay)

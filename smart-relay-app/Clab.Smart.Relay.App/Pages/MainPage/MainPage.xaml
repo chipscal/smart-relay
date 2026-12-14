@@ -2,35 +2,38 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="Clab.Smart.Relay.App.MainPage">
-    <ScrollView>
-        <VerticalStackLayout Padding="24" Spacing="16" MaximumWidthRequest="520" HorizontalOptions="Fill">
-            <Button x:Name="ScanBtn" Text="Scan local network" Clicked="OnScanClicked" />
-            <Label Text="Connect manually" Style="{StaticResource SubHeadline}" />
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                <Entry x:Name="HostEntry" Placeholder="Broker hostname or IP address" Keyboard="Url"
-                       IsTextPredictionEnabled="False" />
-                <Entry x:Name="PortEntry" Grid.Column="1" Text="8883" Keyboard="Numeric" MaxLength="5"
-                       SemanticProperties.Description="Broker port" MinimumWidthRequest="72" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto">
-                <Label Text="Use TLS" VerticalOptions="Center" />
-                <Switch x:Name="TlsSwitch" Grid.Column="1" IsToggled="True" Toggled="OnTlsToggled"
-                        SemanticProperties.Description="Use TLS" />
-            </Grid>
-            <Grid x:Name="PrivateCaRow" ColumnDefinitions="*,Auto">
-                <Label Text="Trust the Smart Relay CA" VerticalOptions="Center" />
-                <Switch x:Name="PrivateCaSwitch" Grid.Column="1"
-                        SemanticProperties.Description="Trust the Smart Relay private CA from Admin" />
-            </Grid>
-            <Entry x:Name="UsernameEntry" Placeholder="Username (optional)" IsTextPredictionEnabled="False" />
-            <Entry x:Name="PasswordEntry" Placeholder="Password (optional)" IsPassword="True" />
-            <Grid x:Name="SaveRemoteRow" ColumnDefinitions="*,Auto">
-                <Label Text="Save remote broker" VerticalOptions="Center" />
-                <Switch x:Name="SaveRemoteSwitch" Grid.Column="1" IsToggled="True"
-                        SemanticProperties.Description="Save the broker after connecting successfully" />
-            </Grid>
-            <Button x:Name="ConnectBtn" Text="Connect" Clicked="OnConnectClicked" />
-            <Label x:Name="ConnectionStatus" IsVisible="False" />
-        </VerticalStackLayout>
+    <ScrollView x:Name="HomeViewport">
+        <Grid Padding="24" RowDefinitions="*,Auto,*"
+              MinimumHeightRequest="{Binding Source={Reference HomeViewport}, Path=Height}">
+            <VerticalStackLayout Grid.Row="1" Style="{StaticResource ConnectionFormLayout}">
+                <Button x:Name="ScanBtn" Text="Scan local network" Clicked="OnScanClicked" />
+                <Label Text="Connect manually" Style="{StaticResource SubHeadline}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Entry x:Name="HostEntry" Placeholder="Broker hostname or IP address" Keyboard="Url"
+                           IsTextPredictionEnabled="False" />
+                    <Entry x:Name="PortEntry" Grid.Column="1" Text="8883" Keyboard="Numeric" MaxLength="5"
+                           SemanticProperties.Description="Broker port" MinimumWidthRequest="72" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto">
+                    <Label Text="Use TLS" VerticalOptions="Center" />
+                    <Switch x:Name="TlsSwitch" Grid.Column="1" IsToggled="True" Toggled="OnTlsToggled"
+                            SemanticProperties.Description="Use TLS" />
+                </Grid>
+                <Grid x:Name="PrivateCaRow" ColumnDefinitions="*,Auto">
+                    <Label Text="Trust the Smart Relay CA" VerticalOptions="Center" />
+                    <Switch x:Name="PrivateCaSwitch" Grid.Column="1"
+                            SemanticProperties.Description="Trust the Smart Relay private CA from Admin" />
+                </Grid>
+                <Entry x:Name="UsernameEntry" Placeholder="Username (optional)" IsTextPredictionEnabled="False" />
+                <Entry x:Name="PasswordEntry" Placeholder="Password (optional)" IsPassword="True" />
+                <Grid x:Name="SaveRemoteRow" ColumnDefinitions="*,Auto">
+                    <Label Text="Save remote broker" VerticalOptions="Center" />
+                    <Switch x:Name="SaveRemoteSwitch" Grid.Column="1" IsToggled="True"
+                            SemanticProperties.Description="Save the broker after connecting successfully" />
+                </Grid>
+                <Button x:Name="ConnectBtn" Text="Connect" Clicked="OnConnectClicked" />
+                <Label x:Name="ConnectionStatus" IsVisible="False" />
+            </VerticalStackLayout>
+        </Grid>
     </ScrollView>
 </ContentPage>

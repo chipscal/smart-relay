@@ -3,16 +3,19 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="Clab.Smart.Relay.App.DeviceSlotCard"
              x:Name="Card">
-    <Border Padding="10">
+    <Border Style="{StaticResource DeviceCardSurface}">
+        <Border.StrokeShape>
+            <RoundRectangle CornerRadius="16" />
+        </Border.StrokeShape>
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-            <Border WidthRequest="50" HeightRequest="50" Margin="10"
-                    Background="{StaticResource Primary}" Stroke="{StaticResource Secondary}"
+            <Border WidthRequest="44" HeightRequest="44"
+                    Background="{StaticResource Primary}" StrokeThickness="0"
                     HorizontalOptions="Start" VerticalOptions="Center">
                 <Border.StrokeShape>
-                    <RoundRectangle CornerRadius="10" />
+                    <RoundRectangle CornerRadius="22" />
                 </Border.StrokeShape>
                 <Label Text="{Binding Index, Source={x:Reference Card}}"
-                       HorizontalOptions="Center" VerticalOptions="Center" FontAttributes="Bold"
+                       HorizontalOptions="Center" VerticalOptions="Center" FontAttributes="Bold" TextColor="{StaticResource White}"
                        FontSize="{OnIdiom Phone=20, Default=24}" />
             </Border>
             <ContentView Grid.Column="1" VerticalOptions="Center"

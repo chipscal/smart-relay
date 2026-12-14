@@ -13,11 +13,11 @@ namespace Clab.Smart.Relay.App
         private readonly Button  _time    = new() { Text = "Set fallback time server" };
         private readonly Button  _pin      = new() { Text = "Show saved Bluetooth PIN" };
         private readonly Label   _status   = new() { LineBreakMode = LineBreakMode.WordWrap };
+        private readonly Label   _timeStatus = new() { LineBreakMode = LineBreakMode.WordWrap };
         private CancellationTokenSource _work;
 
         public WifiSetupPage()
         {
-            Title = "Wi-Fi setup";
             _devices.ItemDisplayBinding = new Binding(nameof(NearbyRelay.DeviceUID));
             _devices.SelectedIndexChanged += (_, _) =>
             {
@@ -35,7 +35,13 @@ namespace Clab.Smart.Relay.App
                 Padding = new Thickness(24),
                 Spacing = 16,
                 MaximumWidthRequest = 520,
-                Children = { _scan, _devices, _network, _password, _apply, _time, _pin, _status, CreateBrokerSettings(), CreateFirmwareSettings() }
+                Children =
+                {
+                    new SettingsCard("Wi-Fi and Bluetooth", _scan, _devices, _network, _password, _apply, _pin, _status),
+                    new SettingsCard("Time server", _time, _timeStatus),
+                    CreateBrokerSettings(),
+                    CreateFirmwareSettings()
+                }
             };
             Content = new ScrollView { Content = form };
             UpdateControls();
@@ -128,13 +134,14 @@ namespace Clab.Smart.Relay.App
 
             await RunAsync("Connecting via Bluetooth…", TimeSpan.FromMinutes(3), async cancellationToken =>
             {
-                var result = await _provisioning.ApplyAsync(relay, null, null, RequestPinAsync,
-                        () => _status.Text = "Waiting for the relay to save the time server…", cancellationToken,
+                var result = await _provisioning.ApplyAsync(relay, null, null,
+                        (configured, pin) => RequestPinAsync(configured, pin, _timeStatus),
+                        () => _timeStatus.Text = "Waiting for the relay to save the time server…", cancellationToken,
                         currentServer => DisplayPromptAsync("Fallback time server",
                                 "Enter a hostname or IPv4 address. Leave it empty to restore the default.",
                                 accept: "Save", cancel: "Cancel", maxLength: 253, keyboard: Keyboard.Url,
                                 initialValue: currentServer));
-                _status.Text = result switch
+                _timeStatus.Text = result switch
                 {
                     WifiSetupResult.SAVED          => "Time server saved. The relay is restarting.",
                     WifiSetupResult.STORAGE_FAILED => "The relay could not save the time server.",
@@ -142,7 +149,7 @@ namespace Clab.Smart.Relay.App
                 };
                 if (result == WifiSetupResult.SAVED)
                     _devices.ItemsSource = null;
-            });
+            }, _timeStatus);
         }
 
         private Task<string> RequestPinAsync(bool configured, string knownPin) => RequestPinAsync(configured, knownPin, _status);

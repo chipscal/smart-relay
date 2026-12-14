@@ -3,51 +3,37 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:common="clr-namespace:Clab.Smart.Relay.App.Common"
              x:Class="Clab.Smart.Relay.App.DeviceStatusView">
-
     <ContentView.Resources>
-        <ResourceDictionary>
-            <common:DeviceTagToHumanStringConverter x:Key="DeviceTagToHumanStringConverter" />
-            <common:DeviceStatusToHumanConverter x:Key="DeviceStatusToHumanConverter" />
-        </ResourceDictionary>
+        <common:DeviceTagToHumanStringConverter x:Key="DeviceTagToHumanStringConverter" />
+        <common:DeviceStatusToHumanConverter x:Key="DeviceStatusToHumanConverter" />
     </ContentView.Resources>
 
-
-    <CollectionView 
-        ItemsSource="{Binding DeviceStatus}" 
-        SelectionMode="None" 
-        x:Name="DeviceStatusCollectionView"
-        Margin="10" >
-        
-        <CollectionView.ItemsLayout>
-                <LinearItemsLayout Orientation="Vertical" />
-        </CollectionView.ItemsLayout>
-
-        <CollectionView.ItemTemplate>
-            <DataTemplate>
-                <Border Padding="10" Margin="5" >
-                    <Grid ColumnDefinitions="3*,4*" >
-                        <Label Grid.Column="0" 
-                            Text="{Binding DeviceProperty.Tag, Converter={StaticResource DeviceTagToHumanStringConverter}}" 
-                            FontSize="{OnIdiom Phone=17, Tablet=20, Desktop=20}"
-                            HorizontalOptions="Start" 
-                            VerticalOptions="Center" />
-
-                        <Label Grid.Column ="1"  
-                            FontSize="{OnIdiom Phone=16, Tablet=18, Desktop=18}"
-                            HorizontalOptions="End"  
-                            VerticalOptions="Center" 
-                            FontAutoScalingEnabled="True"> 
-                            <Label.Text>
-                                <MultiBinding Converter="{StaticResource DeviceStatusToHumanConverter}">
+    <Border Style="{StaticResource DeviceCardSurface}" Margin="5">
+        <Border.StrokeShape>
+            <RoundRectangle CornerRadius="16" />
+        </Border.StrokeShape>
+        <VerticalStackLayout Spacing="8">
+            <Label Text="Telemetry" FontSize="20" FontAttributes="Bold"
+                   SemanticProperties.HeadingLevel="Level2" />
+            <VerticalStackLayout Spacing="4" BindableLayout.ItemsSource="{Binding DeviceStatus}">
+                <BindableLayout.ItemTemplate>
+                    <DataTemplate>
+                        <Grid ColumnDefinitions="3*,4*" ColumnSpacing="12" MinimumHeightRequest="34">
+                            <Label Text="{Binding DeviceProperty.Tag, Converter={StaticResource DeviceTagToHumanStringConverter}}"
+                                   FontSize="{OnIdiom Phone=17, Default=20}" VerticalOptions="Center" />
+                            <Label Grid.Column="1" FontSize="{OnIdiom Phone=16, Default=18}"
+                                   HorizontalTextAlignment="End" VerticalOptions="Center">
+                                <Label.Text>
+                                    <MultiBinding Converter="{StaticResource DeviceStatusToHumanConverter}">
                                         <Binding Path="DeviceProperty.Tag" />
                                         <Binding Path="DeviceProperty.Value" />
                                     </MultiBinding>
-                            </Label.Text>
-                        </Label>
-                    </Grid>
-                </Border>
-            </DataTemplate>
-        </CollectionView.ItemTemplate>
-    </CollectionView>
-
+                                </Label.Text>
+                            </Label>
+                        </Grid>
+                    </DataTemplate>
+                </BindableLayout.ItemTemplate>
+            </VerticalStackLayout>
+        </VerticalStackLayout>
+    </Border>
 </ContentView>

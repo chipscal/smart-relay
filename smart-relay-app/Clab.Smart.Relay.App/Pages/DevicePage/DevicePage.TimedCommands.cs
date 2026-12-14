@@ -12,7 +12,7 @@ namespace Clab.Smart.Relay.App
         private VerticalStackLayout _commandSection;
         private VerticalStackLayout _commandCards;
         private DeviceSlotSectionHeader _commandHeading;
-        private Label               _commandScanStatus;
+        private Label               _commandStatus;
         private TimedCommandLimits  _commandLimits;
         private TimedCommandRow[]   _renderedCommands = [];
         private bool               _scanningCommands;
@@ -28,11 +28,12 @@ namespace Clab.Smart.Relay.App
         {
             _commandHeading = new DeviceSlotSectionHeader { Title = "Commands", AddDescription = "Add timed command" };
             _commandHeading.AddClicked += async (_, _) => await OpenTimedCommandEditorAsync(null);
-            _commandCards = new VerticalStackLayout { Spacing = 2, Margin = 5 };
-            _commandScanStatus = new Label { Text = "Loading commands…", Margin = new Thickness(15, 0) };
+            _commandCards = new VerticalStackLayout { Spacing = 8, Margin = 5 };
+            _commandStatus = new Label { IsVisible = false };
+            _commandStatus.SetDynamicResource(StyleProperty, "DeviceSectionStatus");
             _commandSection = new VerticalStackLayout
             {
-                IsVisible = false, Children = { _commandHeading, _commandScanStatus, _commandCards }
+                IsVisible = false, Children = { _commandHeading, _commandStatus, _commandCards }
             };
             _renderedCommands = [];
         }
@@ -102,7 +103,6 @@ namespace Clab.Smart.Relay.App
         {
             var limits = _commandLimits;
             _commandSection.IsVisible = _isConnected && limits != null;
-            _commandScanStatus.IsVisible = _scanningCommands;
             if (!_commandSection.IsVisible)
                 return;
 
@@ -114,6 +114,10 @@ namespace Clab.Smart.Relay.App
                     .Where(row => row.Definition != null && outputs.Contains(row.Definition.Output))
                     .ToArray();
             _commandHeading.CanAdd = !_scanningCommands && rows.Length < limits.SlotCount && outputs.Count != 0;
+            _commandStatus.Text = _scanningCommands ? "Loading commands…" :
+                    _checkedCommandSlots.Count < limits.SlotCount ? "Some command slots could not be confirmed." :
+                    rows.Length == 0 ? "No commands found." : null;
+            _commandStatus.IsVisible = _commandStatus.Text != null;
             if (_renderedCommands.SequenceEqual(rows))
                 return;
 

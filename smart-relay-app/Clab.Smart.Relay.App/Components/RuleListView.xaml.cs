@@ -56,6 +56,11 @@ public partial class RuleListView : ContentView
 
     internal Func<DeviceRuleInfo, Task> OnEditRuleClicked { get; set; }
 
+    internal void UpdateEmptyState(bool isLoading)
+    {
+        EmptyState.IsVisible = !isLoading && DeviceRules.Count == 0;
+    }
+
     private async void AddRuleClicked(object sender, EventArgs e)
     {
         if (OnAddRuleClicked != null)

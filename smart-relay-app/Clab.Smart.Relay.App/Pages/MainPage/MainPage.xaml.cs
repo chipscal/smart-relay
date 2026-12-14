@@ -105,7 +105,7 @@ namespace Clab.Smart.Relay.App
                 }
 
                 if (Shell.Current.CurrentPage == this)
-                    await Shell.Current.GoToAsync("//DevicesPage");
+                    await Shell.Current.GoToAsync(AppShell.DevicesRoute);
             }
             catch (Exception)
             {
@@ -133,7 +133,7 @@ namespace Clab.Smart.Relay.App
 
         private async void OnScanClicked(object sender, EventArgs e)
         {
-            await Shell.Current.GoToAsync("//ScanPage");
+            await Shell.Current.GoToAsync(AppShell.ScanRoute);
         }
     }
 }
