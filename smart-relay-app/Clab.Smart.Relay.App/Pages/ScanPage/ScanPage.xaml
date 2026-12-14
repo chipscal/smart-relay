@@ -25,8 +25,19 @@
                 <DataTemplate>
                     <app:SelectableDeviceCard Collection="{Reference BrokerCollectionView}" ItemName="{Binding Name}">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                            <Image Source="dotnet_bot.png" WidthRequest="50" HeightRequest="50" Aspect="AspectFit"
-                                   SemanticProperties.Description="dot net bot in a hovercraft number nine" />
+                            <Border WidthRequest="50" HeightRequest="50" Padding="0" StrokeThickness="0"
+                                    BackgroundColor="{StaticResource Primary}" VerticalOptions="Center">
+                                <Border.StrokeShape>
+                                    <RoundRectangle CornerRadius="25" />
+                                </Border.StrokeShape>
+                                <Image WidthRequest="28" HeightRequest="28" HorizontalOptions="Center" VerticalOptions="Center"
+                                       AutomationProperties.IsInAccessibleTree="False">
+                                    <Image.Source>
+                                        <FontImageSource FontFamily="MaterialIcons" Glyph="&#xE875;" Size="28"
+                                                         Color="{StaticResource White}" />
+                                    </Image.Source>
+                                </Image>
+                            </Border>
                             <Grid Grid.Column="1" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto"
                                   ColumnSpacing="8" VerticalOptions="Center">
                                 <Label Grid.ColumnSpan="2" Text="{Binding Name}" FontSize="24" LineBreakMode="CharacterWrap" />

@@ -3,7 +3,7 @@
        xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
        xmlns:local="clr-namespace:Clab.Smart.Relay.App"
        x:Class="Clab.Smart.Relay.App.AppShell"
-       Title="Clab.Smart.Relay.App">
+       Title="Smart Relay">
 
     <FlyoutItem Title="Home" Route="Home">
         <FlyoutItem.Icon>

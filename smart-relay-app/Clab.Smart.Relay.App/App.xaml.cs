@@ -12,7 +12,8 @@ namespace Clab.Smart.Relay.App
 
         protected override Window CreateWindow(IActivationState? activationState)
         {
-            return new Window(new AppShell(_appState));
+            var shell = new AppShell(_appState);
+            return new Window(shell) { Title = shell.Title };
         }
     }
 }
